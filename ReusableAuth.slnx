@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ReusableAuth.API/ReusableAuth.API.csproj" />
+    <Project Path="src/ReusableAuth.Application/ReusableAuth.Application.csproj" />
+    <Project Path="src/ReusableAuth.Domain/ReusableAuth.Domain.csproj" />
+    <Project Path="src/ReusableAuth.Infrastructure/ReusableAuth.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ReusableAuth.IntegrationTests/ReusableAuth.IntegrationTests.csproj" />
+    <Project Path="tests/ReusableAuth.UnitTests/ReusableAuth.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path="CLAUDE.md" />
+  </Folder>
+</Solution>

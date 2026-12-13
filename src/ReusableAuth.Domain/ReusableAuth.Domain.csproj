@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>ReusableAuth.Domain</RootNamespace>
+  </PropertyGroup>
+
+</Project>
