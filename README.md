@@ -4,8 +4,9 @@ A centralized, standards-based authentication and authorization platform (Identi
 Applications written in any stack (React, Angular, Next.js, ASP.NET Core, Node.js, FastAPI, mobile) integrate with it
 through OAuth 2.0 / OpenID Connect instead of rebuilding login, registration, password and token handling each time.
 
-> **Status:** Phase 1 (project foundation) is complete. Identity, OpenIddict, RBAC and the management APIs are not
-> implemented yet. See [CLAUDE.md](CLAUDE.md) section 20 for the phase plan.
+> **Status:** Phases 1 (project foundation) and 2 (Identity foundation: users, roles, password and lockout policy,
+> initial migration, system role seeding) are complete. Authentication endpoints, OpenIddict, permissions and the
+> management APIs are not implemented yet. See [CLAUDE.md](CLAUDE.md) section 20 for the phase plan.
 
 ## Technology stack
 
@@ -63,10 +64,12 @@ the last one only takes effect in Development).
 
 ## Migrations
 
-Migrations live in `src/ReusableAuth.Infrastructure/Persistence/Migrations`. The first migration is created in Phase 2.
+Migrations live in `src/ReusableAuth.Infrastructure/Persistence/Migrations`. In Development the API applies pending
+migrations at startup (`Database:ApplyMigrationsOnStartup`); elsewhere, apply them as a deployment step.
+`dotnet-ef` is pinned as a local tool:
 
 ```powershell
-dotnet tool install --global dotnet-ef
+dotnet tool restore
 ```
 
 ```powershell

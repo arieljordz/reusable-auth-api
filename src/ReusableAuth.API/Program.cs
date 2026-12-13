@@ -3,6 +3,7 @@ using ReusableAuth.API.Extensions;
 using ReusableAuth.Application;
 using ReusableAuth.Application.Common.Models;
 using ReusableAuth.Infrastructure;
+using ReusableAuth.Infrastructure.Persistence;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -17,6 +18,8 @@ builder.Services
     .AddApiServices();
 
 var app = builder.Build();
+
+await app.Services.InitializeDatabaseAsync();
 
 app.UseExceptionHandler();
 
@@ -47,7 +50,7 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapHealthChecks("/health");
 
-app.Run();
+await app.RunAsync();
 
 /// <summary>Entry point; public so integration tests can host the API with WebApplicationFactory.</summary>
 public partial class Program;

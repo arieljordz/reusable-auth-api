@@ -20,6 +20,9 @@ public sealed class DatabaseOptions
     [Range(0, 10)]
     public int MaxRetryCount { get; set; } = 5;
 
+    /// <summary>Apply pending migrations at startup. Keep off in production; migrate as a deployment step instead.</summary>
+    public bool ApplyMigrationsOnStartup { get; set; }
+
     /// <summary>Logs parameter values. Development only: it can write personal data to the logs.</summary>
     public bool EnableSensitiveDataLogging { get; set; }
 }

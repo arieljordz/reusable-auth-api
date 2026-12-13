@@ -6,7 +6,8 @@ using ReusableAuth.IntegrationTests.Infrastructure;
 
 namespace ReusableAuth.IntegrationTests.Foundation;
 
-public sealed class ApiFoundationTests(ReusableAuthApiFactory factory) : IClassFixture<ReusableAuthApiFactory>
+[Collection(ApiCollection.Name)]
+public sealed class ApiFoundationTests(ReusableAuthApiFactory factory)
 {
     [Fact]
     public async Task HealthEndpoint_ReturnsHealthy()

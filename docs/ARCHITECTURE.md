@@ -42,6 +42,16 @@ builder.Services
     .AddApiServices();     // controllers, error handling, health checks, Swagger
 ```
 
+## Identity placement
+
+`ApplicationUser` and `ApplicationRole` derive from ASP.NET Core Identity types, so they live in
+`Infrastructure/Identity`, not in Domain. Domain keeps the framework-free pieces they use: `SystemRoles`,
+`AccountStatus` and `IAuditableEntity`. Application code will reach users and roles through interfaces defined in
+Application and implemented in Infrastructure (from Phase 3), and will always return DTOs, never Identity entities.
+
+Identity is registered with `AddIdentityCore` (no cookie schemes yet). Sign-in, token providers and the
+authentication schemes are added in Phases 3 and 4.
+
 ## CQRS request pipeline
 
 Use cases are commands (`ICommand<T>`, change state) or queries (`IQuery<T>`, read only), each with one handler.

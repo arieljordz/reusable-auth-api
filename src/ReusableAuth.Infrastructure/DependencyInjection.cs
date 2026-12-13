@@ -1,10 +1,13 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using ReusableAuth.Infrastructure.Identity;
 using ReusableAuth.Infrastructure.Persistence;
 using ReusableAuth.Infrastructure.Persistence.Context;
+using ReusableAuth.Infrastructure.Persistence.Interceptors;
 
 namespace ReusableAuth.Infrastructure;
 
@@ -12,12 +15,24 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services)
     {
+        services.TryAddSingleton(TimeProvider.System);
+
+        services.AddPersistence();
+        services.AddIdentityServices();
+
+        return services;
+    }
+
+    private static IServiceCollection AddPersistence(this IServiceCollection services)
+    {
         services.AddOptions<DatabaseOptions>()
             .BindConfiguration(DatabaseOptions.SectionName)
             .Configure<IConfiguration>((options, configuration) =>
                 options.ConnectionString = configuration.GetConnectionString(DatabaseOptions.ConnectionStringName) ?? string.Empty)
             .ValidateDataAnnotations()
             .ValidateOnStart();
+
+        services.AddSingleton<AuditableEntityInterceptor>();
 
         services.AddDbContext<ApplicationDbContext>((serviceProvider, options) =>
         {
@@ -33,6 +48,8 @@ public static class DependencyInjection
                     sql.EnableRetryOnFailure(database.MaxRetryCount);
                 }
             });
+
+            options.AddInterceptors(serviceProvider.GetRequiredService<AuditableEntityInterceptor>());
 
             if (environment.IsDevelopment())
             {
