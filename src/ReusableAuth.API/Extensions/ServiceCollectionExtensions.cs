@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
 using ReusableAuth.API.Middleware;
 using ReusableAuth.Application.Common.Models;
@@ -10,7 +11,8 @@ public static class ServiceCollectionExtensions
     {
         services.AddRouting(options => options.LowercaseUrls = true);
 
-        services.AddControllers();
+        services.AddControllers()
+            .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
         services.Configure<ApiBehaviorOptions>(options =>
             options.InvalidModelStateResponseFactory = context =>
             {
@@ -27,6 +29,9 @@ public static class ServiceCollectionExtensions
 
         services.AddProblemDetails();
         services.AddExceptionHandler<GlobalExceptionHandler>();
+
+        services.AddApiAuthentication();
+        services.AddApiRateLimiting();
 
         services.AddHealthChecks();
         services.AddSwaggerDocumentation();

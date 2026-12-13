@@ -5,8 +5,9 @@ SQL Server through Entity Framework Core 10. `ApplicationDbContext`
 `IdentityDbContext<ApplicationUser, ApplicationRole, Guid>`. Entity configurations live in `Persistence/Configurations`
 and are applied automatically; migrations live in `Persistence/Migrations`.
 
-**Current schema:** ASP.NET Core Identity tables (migration `InitialIdentity`). Later phases add the OpenIddict
-tables (Phase 4), `Permissions` / `RolePermissions` / `UserPermissions` (Phase 5) and `AuditLogs` (Phase 7).
+**Current schema:** ASP.NET Core Identity tables (migration `InitialIdentity`) and `UserSessions`
+(migration `AddUserSessions`). Later phases add the OpenIddict tables (Phase 4), `Permissions` / `RolePermissions` /
+`UserPermissions` (Phase 5) and `AuditLogs` (Phase 7).
 
 ## Conventions
 
@@ -30,6 +31,22 @@ erDiagram
     AspNetUsers ||--o{ AspNetUserLogins : "has"
     AspNetUsers ||--o{ AspNetUserTokens : "has"
     AspNetRoles ||--o{ AspNetRoleClaims : "has"
+    AspNetUsers ||--o{ UserSessions : "signs in with"
+
+    UserSessions {
+        uniqueidentifier Id PK
+        uniqueidentifier UserId FK
+        bit IsPersistent
+        datetimeoffset ExpiresAtUtc
+        datetimeoffset LastSeenAtUtc
+        datetimeoffset RevokedAtUtc
+        nvarchar32 RevocationReason
+        nvarchar45 IpAddress
+        nvarchar512 UserAgent
+        nvarchar100 ClientId
+        datetimeoffset CreatedAtUtc
+        datetimeoffset UpdatedAtUtc
+    }
 
     AspNetUsers {
         uniqueidentifier Id PK
@@ -101,6 +118,7 @@ erDiagram
 | `AspNetRoleClaims` | Per-role claims | |
 | `AspNetUserLogins` | External login links | Reserved for future external providers. |
 | `AspNetUserTokens` | Identity-managed tokens | Used by Identity token providers (Phase 3). |
+| `UserSessions` | Identity provider sign-in sessions | One row per login. The cookie carries the id (`sid`); every request checks the row is not revoked or expired. `RevocationReason`: `Logout`, `RevokedByUser`, `PasswordChanged`, `PasswordReset`, `AccountDisabled`, `RevokedByAdministrator`. `ClientId` is filled from Phase 4. Expired and revoked rows are kept for now (cleanup job planned with audit logging, Phase 7). |
 | `__EFMigrationsHistory` | Applied migrations | Managed by EF Core. |
 
 ## Relationships and delete behavior
@@ -113,6 +131,7 @@ erDiagram
 | `AspNetUserLogins.UserId` | `AspNetUsers` | Cascade |
 | `AspNetUserTokens.UserId` | `AspNetUsers` | Cascade |
 | `AspNetRoleClaims.RoleId` | `AspNetRoles` | Cascade |
+| `UserSessions.UserId` | `AspNetUsers` | Cascade |
 
 ## Indexes
 
@@ -125,6 +144,7 @@ erDiagram
 | `IX_AspNetUserClaims_UserId` | `AspNetUserClaims` | `UserId` | no | |
 | `IX_AspNetUserLogins_UserId` | `AspNetUserLogins` | `UserId` | no | |
 | `IX_AspNetRoleClaims_RoleId` | `AspNetRoleClaims` | `RoleId` | no | |
+| `IX_UserSessions_UserId_Active` | `UserSessions` | `UserId`, `RevokedAtUtc`, `ExpiresAtUtc` | no | |
 
 ## Seed data
 

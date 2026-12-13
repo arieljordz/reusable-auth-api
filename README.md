@@ -4,9 +4,10 @@ A centralized, standards-based authentication and authorization platform (Identi
 Applications written in any stack (React, Angular, Next.js, ASP.NET Core, Node.js, FastAPI, mobile) integrate with it
 through OAuth 2.0 / OpenID Connect instead of rebuilding login, registration, password and token handling each time.
 
-> **Status:** Phases 1 (project foundation) and 2 (Identity foundation: users, roles, password and lockout policy,
-> initial migration, system role seeding) are complete. Authentication endpoints, OpenIddict, permissions and the
-> management APIs are not implemented yet. See [CLAUDE.md](CLAUDE.md) section 20 for the phase plan.
+> **Status:** Phases 1 (foundation), 2 (Identity: users, roles, password and lockout policy, role seeding) and
+> 3 (authentication: registration, login with cookie sessions, email verification, forgot/reset/change password,
+> session management) are complete. OpenIddict (tokens for client apps), permissions and the admin management APIs
+> are not implemented yet. See [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) for the endpoints. See [CLAUDE.md](CLAUDE.md) section 20 for the phase plan.
 
 ## Technology stack
 
@@ -58,6 +59,20 @@ The API reads its connection string from `ConnectionStrings:DefaultConnection`. 
 
 - **Other environments:** set the environment variable `ConnectionStrings__DefaultConnection`, or use a secret manager.
   `appsettings.json` deliberately contains an empty value.
+
+### Other required settings
+
+Outside Development these have no usable defaults and the API refuses to start until they are set:
+
+| Setting | Purpose |
+|---|---|
+| `Account:EmailVerificationUrl`, `Account:PasswordResetUrl` | Front-end pages that receive `userId` and `token` from email links (absolute HTTPS URLs). |
+| `Email:FromAddress`, `Email:Smtp:Host` (plus `Port`, `Security`, `Username`, `Password`) | SMTP delivery. Keep the password in secrets or environment variables. |
+
+In Development, emails are written as `.eml` files to `src/ReusableAuth.API/App_Data/emails` instead of being sent;
+open them to follow verification and reset links.
+
+### Database tuning
 
 Optional tuning lives in the `Database` section (`CommandTimeoutSeconds`, `MaxRetryCount`, `EnableSensitiveDataLogging`;
 the last one only takes effect in Development).

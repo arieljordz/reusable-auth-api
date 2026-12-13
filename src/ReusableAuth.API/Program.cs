@@ -45,10 +45,13 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
+app.UseRateLimiter();
+
+app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapControllers();
-app.MapHealthChecks("/health");
+app.MapControllers().RequireAuthorization();
+app.MapHealthChecks("/health").AllowAnonymous();
 
 await app.RunAsync();
 

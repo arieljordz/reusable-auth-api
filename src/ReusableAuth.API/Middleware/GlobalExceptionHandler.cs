@@ -47,6 +47,8 @@ public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logge
     {
         ValidationException validation =>
             (StatusCodes.Status400BadRequest, ApiResponse.Fail(validation.Message, validation.Errors)),
+        UnauthorizedException unauthorized =>
+            (StatusCodes.Status401Unauthorized, ApiResponse.Fail(unauthorized.Message)),
         NotFoundException notFound =>
             (StatusCodes.Status404NotFound, ApiResponse.Fail(notFound.Message)),
         ConflictException conflict =>

@@ -1,5 +1,9 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using ReusableAuth.Application.Common.Interfaces;
+using ReusableAuth.Application.Common.Options;
 using ReusableAuth.Infrastructure.Persistence.Context;
 
 namespace ReusableAuth.Infrastructure.Identity;
@@ -22,9 +26,26 @@ public static class IdentityServiceCollectionExtensions
 
     internal static IServiceCollection AddIdentityServices(this IServiceCollection services)
     {
+        services.AddDataProtection().SetApplicationName("ReusableAuth");
+
+        // Authentication schemes (the Identity cookies) are registered by the API host.
         services.AddIdentityCore<ApplicationUser>(ApplyDefaults)
             .AddRoles<ApplicationRole>()
-            .AddEntityFrameworkStores<ApplicationDbContext>();
+            .AddEntityFrameworkStores<ApplicationDbContext>()
+            .AddSignInManager()
+            .AddDefaultTokenProviders()
+            .AddTokenProvider<EmailVerificationTokenProvider<ApplicationUser>>(EmailVerificationTokenProviderOptions.ProviderName);
+
+        // Password reset tokens use the default provider; verification tokens their own, so lifetimes differ.
+        services.AddOptions<DataProtectionTokenProviderOptions>()
+            .Configure<IOptions<AccountOptions>>((options, account) =>
+                options.TokenLifespan = account.Value.PasswordResetTokenLifetime);
+        services.AddOptions<EmailVerificationTokenProviderOptions>()
+            .Configure<IOptions<AccountOptions>>((options, account) =>
+                options.TokenLifespan = account.Value.EmailVerificationTokenLifetime);
+
+        services.AddScoped<IIdentityService, IdentityService>();
+        services.AddScoped<IAuthenticationCookieService, AuthenticationCookieService>();
 
         // Registered after the defaults so configuration values override them.
         services.AddOptions<IdentityOptions>()
@@ -53,6 +74,8 @@ public static class IdentityServiceCollectionExtensions
         options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
 
         options.User.RequireUniqueEmail = true;
+
+        options.Tokens.EmailConfirmationTokenProvider = EmailVerificationTokenProviderOptions.ProviderName;
 
         options.SignIn.RequireConfirmedEmail = true;
         options.SignIn.RequireConfirmedAccount = false;

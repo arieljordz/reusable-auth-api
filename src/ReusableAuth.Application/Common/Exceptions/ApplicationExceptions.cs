@@ -13,7 +13,12 @@ public sealed class ValidationException(IReadOnlyList<ApiError> errors)
     : AppException("Validation failed.")
 {
     public IReadOnlyList<ApiError> Errors { get; } = errors;
+
+    public static ValidationException For(string field, string message) => new([new ApiError(field, message)]);
 }
+
+/// <summary>The caller is not authenticated or the credentials are wrong (401).</summary>
+public sealed class UnauthorizedException(string message = "Authentication is required.") : AppException(message);
 
 /// <summary>The requested resource does not exist (404).</summary>
 public sealed class NotFoundException(string message) : AppException(message);

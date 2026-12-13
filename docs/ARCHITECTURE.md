@@ -95,7 +95,39 @@ Settings use strongly typed options validated at startup (`ValidateOnStart`). A 
 host at boot instead of failing on the first request. Secrets come from user secrets, environment variables or a
 secret manager, never from committed files.
 
-## Authentication and authorization flows
+## Authentication flow
 
-*Phase 4 (OpenIddict) and Phase 5 (permissions) fill this in: Authorization Code + PKCE, Client Credentials, the
-Refresh Token flow, and the permission authorization handler.*
+ReusableAuth signs users in to **itself** with a cookie session. Client applications then get tokens through
+OpenID Connect (Phase 4), which reuses that session. Login never returns tokens: the password grant is not supported.
+
+```text
+Browser ──POST /api/v1/auth/login──► AuthController ──► LoginCommand ──► LoginCommandHandler
+                                                                          │ IIdentityService.CheckCredentialsAsync (lockout)
+                                                                          │ email verified? account active?
+                                                                          │ ISessionRepository.AddAsync(UserSession)
+                                                                          └ IAuthenticationCookieService.SignInAsync
+◄── 200 + Set-Cookie: __Host-ReusableAuth.Session (claims: user id, roles, sid = session id)
+
+Browser ──GET /api/v1/users/me (cookie)──► cookie handler
+                                           └ SessionValidatingCookieEvents: session row exists, belongs to user,
+                                             not revoked, not expired → continue (else 401 and cookie cleared)
+```
+
+Phase 4 adds: client app → `/connect/authorize` → (no session: login page → `/api/v1/auth/login`) → authorization code
+→ `/connect/token` with PKCE → access and refresh tokens tied to the session id.
+
+Where each piece lives:
+
+| Concern | Layer |
+|---|---|
+| Use cases (register, login, verify, reset, change password, sessions) | Application `Features/Authentication`, `Features/Sessions`, `Features/Users` |
+| Abstractions: `IIdentityService`, `ISessionRepository`, `IAuthenticationCookieService`, `IEmailSender`, `IRequestContext`, `IActionThrottle` | Application `Common/Interfaces` |
+| `UserSession` entity and rules (expiry, revocation, activity) | Domain |
+| Identity (`UserManager`, `SignInManager`), token providers, EF repository, email senders | Infrastructure |
+| Cookie scheme and per-request session validation, rate limiting, `IRequestContext` from `HttpContext` | API |
+
+## Authorization
+
+Every controller endpoint requires a signed-in user by default (`MapControllers().RequireAuthorization()`); anonymous
+endpoints opt out with `[AllowAnonymous]`. Roles are in the cookie but nothing checks them yet: role and
+permission-based policies, and the permission authorization handler, come in Phase 5.

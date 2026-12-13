@@ -15,7 +15,9 @@ public sealed class SenderTests
         services.AddRequestHandlers(typeof(SenderTests).Assembly);
         services.AddValidatorsFromAssemblyContaining<SenderTests>(includeInternalTypes: true);
         configure?.Invoke(services);
-        return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        // No ValidateOnBuild: the real Application handlers are registered too and need Infrastructure services
+        // these tests do not provide. Only the test handlers below are resolved.
+        return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
 
     [Fact]

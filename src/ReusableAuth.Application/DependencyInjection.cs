@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ReusableAuth.Application.Common.Behaviors;
 using ReusableAuth.Application.Common.Interfaces;
 using ReusableAuth.Application.Common.Messaging;
+using ReusableAuth.Application.Features.Authentication;
 using ReusableAuth.Application.Mapping;
 
 namespace ReusableAuth.Application;
@@ -21,6 +22,7 @@ public static class DependencyInjection
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
 
         services.AddValidatorsFromAssembly(assembly, includeInternalTypes: true);
+        services.AddScoped<AccountNotifier>();
         services.AddSingleton(MappingConfig.Create(assembly));
 
         return services;

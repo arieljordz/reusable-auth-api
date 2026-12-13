@@ -1,13 +1,18 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using ReusableAuth.Application.Common.Interfaces;
+using ReusableAuth.Application.Common.Options;
+using ReusableAuth.Infrastructure.Email;
 using ReusableAuth.Infrastructure.Identity;
 using ReusableAuth.Infrastructure.Persistence;
 using ReusableAuth.Infrastructure.Persistence.Context;
 using ReusableAuth.Infrastructure.Persistence.Interceptors;
+using ReusableAuth.Infrastructure.Repositories;
+using ReusableAuth.Infrastructure.Services;
 
 namespace ReusableAuth.Infrastructure;
 
@@ -18,6 +23,8 @@ public static class DependencyInjection
         services.TryAddSingleton(TimeProvider.System);
 
         services.AddPersistence();
+        services.AddAccountServices();
+        services.AddEmail();
         services.AddIdentityServices();
 
         return services;
@@ -57,6 +64,53 @@ public static class DependencyInjection
                 options.EnableSensitiveDataLogging(database.EnableSensitiveDataLogging);
             }
         });
+
+        services.AddScoped<ISessionRepository, SessionRepository>();
+
+        return services;
+    }
+
+    private static IServiceCollection AddAccountServices(this IServiceCollection services)
+    {
+        services.AddOptions<AccountOptions>()
+            .BindConfiguration(AccountOptions.SectionName)
+            .ValidateDataAnnotations()
+            .Validate(
+                options => AccountLinkGenerator.IsAllowedUrl(options.EmailVerificationUrl)
+                           && AccountLinkGenerator.IsAllowedUrl(options.PasswordResetUrl),
+                "Account:EmailVerificationUrl and Account:PasswordResetUrl must be absolute HTTPS URLs without a fragment " +
+                "(HTTP is allowed only for localhost).")
+            .ValidateOnStart();
+
+        services.AddSingleton<IAccountLinkGenerator, AccountLinkGenerator>();
+
+        services.AddDistributedMemoryCache();
+        services.AddSingleton<IActionThrottle, DistributedCacheActionThrottle>();
+
+        return services;
+    }
+
+    private static IServiceCollection AddEmail(this IServiceCollection services)
+    {
+        services.AddOptions<EmailOptions>()
+            .BindConfiguration(EmailOptions.SectionName)
+            .ValidateDataAnnotations()
+            .Validate(
+                options => options.Provider != EmailProvider.Smtp || !string.IsNullOrWhiteSpace(options.Smtp.Host),
+                "Email:Smtp:Host is required when Email:Provider is Smtp.")
+            .Validate(
+                options => options.Provider != EmailProvider.PickupDirectory || !string.IsNullOrWhiteSpace(options.PickupDirectory),
+                "Email:PickupDirectory is required when Email:Provider is PickupDirectory.")
+            .ValidateOnStart();
+
+        services.AddScoped<PickupDirectoryEmailSender>();
+        services.AddScoped<SmtpEmailSender>();
+        services.AddScoped<IEmailSender>(serviceProvider =>
+            serviceProvider.GetRequiredService<IOptions<EmailOptions>>().Value.Provider switch
+            {
+                EmailProvider.PickupDirectory => serviceProvider.GetRequiredService<PickupDirectoryEmailSender>(),
+                _ => serviceProvider.GetRequiredService<SmtpEmailSender>(),
+            });
 
         return services;
     }

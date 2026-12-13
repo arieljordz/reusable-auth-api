@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using ReusableAuth.Domain.Entities;
 using ReusableAuth.Infrastructure.Identity;
 
 namespace ReusableAuth.Infrastructure.Persistence.Context;
@@ -11,6 +12,8 @@ namespace ReusableAuth.Infrastructure.Persistence.Context;
 public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
     : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>(options)
 {
+    public DbSet<UserSession> UserSessions => Set<UserSession>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
