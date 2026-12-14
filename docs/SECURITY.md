@@ -1,6 +1,7 @@
 # Security
 
-**Status:** covers Phases 1 to 4 (foundation, passwords, account flows and sessions, OAuth 2.0 / OpenID Connect).
+**Status:** covers Phases 1 to 5 (foundation, passwords, account flows and sessions, OAuth 2.0 / OpenID Connect,
+roles and permissions).
 Client management, audit logging and deployment hardening are documented as they are built (Phases 6 to 8).
 
 ## In place
@@ -145,6 +146,35 @@ Browser apps on other origins may only call the protocol endpoints (`/connect/*`
 origins listed in `Cors:AllowedOrigins`: exact HTTPS origins (HTTP for localhost), no wildcards, no credentials. The
 management API sends no CORS headers.
 
+## Roles and permissions
+
+- **Permissions, not roles, guard endpoints.** Every management endpoint beyond the user's own account names a platform
+  permission (`Users.View`, `Roles.Assign`, ...). A unit test fails if a controller uses a policy name that is not a
+  defined permission, or if a role or permission endpoint has no permission at all.
+- **Checked on the backend, from the database, on every request.** Permissions are never read from cookies, token
+  claims or anything the client sends. Revoking a role or permission takes effect on the next request, including for
+  access tokens that have not expired (covered by an integration test). Accounts that are disabled or unverified hold
+  no permissions, whatever their roles.
+- **SuperAdmin** holds every platform permission implicitly, but no application permission: being a platform
+  administrator does not grant anything inside client applications.
+- **No privilege escalation:**
+  - only a SuperAdmin can add or remove SuperAdmin and Admin members, change those two roles, or change the roles or
+    direct permissions of an account holding one of them (even a disabled one);
+  - platform permissions can only be granted or revoked, directly or through role membership, by someone who holds
+    them; a user with `Roles.Assign` alone cannot put themselves or anyone else in a role that carries more;
+  - the last SuperAdmin cannot be removed (checked atomically).
+- **Treat `Roles.Assign`, `Permissions.Assign` and `Permissions.Create` as administrator powers.** The escalation rule
+  covers platform permissions only, so their holders can grant any application permission, to anyone including
+  themselves.
+- **System roles** cannot be renamed or deleted; roles with members cannot be deleted; platform permissions cannot be
+  created, renamed or deleted at runtime.
+- **First administrator:** `Bootstrap:SuperAdminEmail` promotes an existing, verified, active account, and only while
+  no SuperAdmin exists. No password is ever placed in configuration. Remove the setting once it has run.
+- **Application permissions in tokens** (`permissions` scope) are limited to the requesting client's own permissions,
+  go only into the access token, and are rebuilt on refresh, so they are at most one access token lifetime (15 minutes)
+  stale. Client applications must still authorize on their backend, from the validated token.
+- Role, permission and membership changes are logged with the acting user id. Persistent audit logs come in Phase 7.
+
 ## Rate limiting
 
 Per-IP fixed windows (`RateLimiting` section): 10 requests/minute for register, login (JSON and hosted page),
@@ -170,7 +200,10 @@ request hits another instance or after a redeploy.
 - The hosted login page has no registration or forgot-password links yet; those flows exist only as JSON endpoints.
 - Logout always asks for confirmation, even with a valid `id_token_hint`.
 - No back-channel or front-channel logout notifications to client applications.
-- Client management through the API (Phase 6); for now clients come from configuration.
+- Client management through the API (Phase 6); for now clients come from configuration. Deleting a client will also
+  have to delete its application permissions.
+- No endpoints yet to disable or lock accounts (`PUT /api/v1/users/{id}/status`) or update profiles
+  (`PUT /api/v1/users/me`).
 - Audit logging and key storage for multiple instances (Phase 7); forwarded headers and deployment (Phase 8).
 
 ## To be documented

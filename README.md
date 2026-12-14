@@ -1,4 +1,4 @@
-﻿# ReusableAuth
+# ReusableAuth
 
 A centralized, standards-based authentication and authorization platform (Identity Provider) built on ASP.NET Core 10.
 Applications written in any stack (React, Angular, Next.js, ASP.NET Core, Node.js, FastAPI, mobile) integrate with it
@@ -6,9 +6,10 @@ through OAuth 2.0 / OpenID Connect instead of rebuilding login, registration, pa
 
 > **Status:** Phases 1 (foundation), 2 (Identity: users, roles, password and lockout policy, role seeding),
 > 3 (authentication: registration, login with cookie sessions, email verification, forgot/reset/change password,
-> session management) and 4 (OpenID Connect with OpenIddict: Authorization Code + PKCE, refresh token rotation with
-> reuse detection, client credentials, revocation, introspection, hosted login/consent/logout pages) are complete.
-> Permissions, the admin management APIs and client management through the API are not implemented yet. See [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) for the endpoints. See [CLAUDE.md](CLAUDE.md) section 20 for the phase plan.
+> session management), 4 (OpenID Connect with OpenIddict: Authorization Code + PKCE, refresh token rotation with
+> reuse detection, client credentials, revocation, introspection, hosted login/consent/logout pages) and
+> 5 (roles, permissions, permission-based authorization and the first-administrator bootstrap) are complete.
+> Client management through the API, audit logs and Docker are not implemented yet. See [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) for the endpoints. See [CLAUDE.md](CLAUDE.md) section 20 for the phase plan.
 
 ## Technology stack
 
@@ -73,12 +74,24 @@ Outside Development these have no usable defaults and the API refuses to start u
 | `OpenIddict:Server:Issuer` | Recommended: the public HTTPS URL of the identity provider. |
 | `OpenIddict:Clients:<client-id>` | Client applications to register at startup (type, consent, grant types, exact redirect URIs, scopes). Confidential secrets: `OpenIddict__Clients__<client-id>__ClientSecret`. |
 | `Cors:AllowedOrigins` | Browser origins (SPAs) allowed to call the token, userinfo and revocation endpoints. |
+| `Bootstrap:SuperAdminEmail` | Optional, one-off: see [Creating the first administrator](#creating-the-first-administrator). |
 
 In Development, emails are written as `.eml` files to `src/ReusableAuth.API/App_Data/emails` instead of being sent;
 open them to follow verification and reset links. Token signing keys are generated once into
 `src/ReusableAuth.API/App_Data/keys` (gitignored; delete the folder to get new keys), and two clients are registered:
 `swagger-ui` (used by Swagger's **Authorize** button) and `sample-spa` (a public client with consent, redirect
 `http://localhost:5173/callback`, for trying a local single-page app).
+
+### Creating the first administrator
+
+No accounts are seeded. Register and verify an account as usual, then set `Bootstrap:SuperAdminEmail` to its email
+(user secrets, or the environment variable `Bootstrap__SuperAdminEmail`) and restart the API. While no SuperAdmin
+exists, that account becomes SuperAdmin; otherwise the setting does nothing. Remove it afterwards. The SuperAdmin can
+then hand out the Admin role and other roles through `/api/v1/roles`.
+
+```powershell
+dotnet user-secrets set "Bootstrap:SuperAdminEmail" "you@example.com" --project src/ReusableAuth.API
+```
 
 ### Trying the OpenID Connect flow in Swagger
 

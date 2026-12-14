@@ -24,11 +24,14 @@ public static class TestClients
 
     public const string SpaScopes = "openid profile email roles offline_access reusableauth.api";
 
+    /// <summary>What <see cref="Spa"/> may request: <see cref="SpaScopes"/> plus its application permissions.</summary>
+    public const string SpaAllowedScopes = SpaScopes + " permissions";
+
     public static IEnumerable<KeyValuePair<string, string?>> Configuration()
     {
         foreach (var setting in Client(Spa, "Test SPA", "Public", "Implicit",
                      ["AuthorizationCode", "RefreshToken"], [SpaRedirectUri], [SpaPostLogoutRedirectUri],
-                     SpaScopes.Split(' ')))
+                     SpaAllowedScopes.Split(' ')))
         {
             yield return setting;
         }

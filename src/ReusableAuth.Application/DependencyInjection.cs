@@ -1,6 +1,7 @@
 using System.Reflection;
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
+using ReusableAuth.Application.Common.Authorization;
 using ReusableAuth.Application.Common.Behaviors;
 using ReusableAuth.Application.Common.Interfaces;
 using ReusableAuth.Application.Common.Messaging;
@@ -23,6 +24,7 @@ public static class DependencyInjection
 
         services.AddValidatorsFromAssembly(assembly, includeInternalTypes: true);
         services.AddScoped<AccountNotifier>();
+        services.AddScoped<AdministrationGuard>();
         services.AddSingleton(MappingConfig.Create(assembly));
 
         return services;

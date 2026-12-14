@@ -1,3 +1,4 @@
+using ReusableAuth.Application.Common.Models;
 using ReusableAuth.Domain.Enums;
 
 namespace ReusableAuth.Application.Common.Interfaces;
@@ -53,6 +54,9 @@ public interface IIdentityService
     Task<UserAccount?> FindByIdAsync(Guid userId, CancellationToken cancellationToken);
 
     Task<UserAccount?> FindByEmailAsync(string email, CancellationToken cancellationToken);
+
+    /// <summary>Users ordered by email; <paramref name="search"/> matches the start of the email or a name.</summary>
+    Task<PagedResult<UserAccount>> ListUsersAsync(string? search, PageRequest page, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<string>> GetRolesAsync(Guid userId, CancellationToken cancellationToken);
 

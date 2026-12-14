@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using ReusableAuth.Application.Common.Exceptions;
 using ReusableAuth.Application.Common.Interfaces;
+using ReusableAuth.Application.Common.Models;
 using ReusableAuth.Application.Common.Options;
 using ReusableAuth.Application.Features.Authentication;
 using ReusableAuth.Application.Features.Authentication.Commands;
@@ -111,6 +112,7 @@ public sealed class LoginCommandHandlerTests
 
         public Task<UserAccount?> FindByIdAsync(Guid userId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<UserAccount?> FindByEmailAsync(string email, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<PagedResult<UserAccount>> ListUsersAsync(string? search, PageRequest page, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<string>> GetRolesAsync(Guid userId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IdentityOperationResult> ValidatePasswordAsync(string password, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<(IdentityOperationResult Result, Guid UserId)> CreateUserAsync(NewUserAccount user, string password, string role, CancellationToken cancellationToken) => throw new NotSupportedException();

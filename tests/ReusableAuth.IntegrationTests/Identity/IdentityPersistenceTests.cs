@@ -39,7 +39,8 @@ public sealed class IdentityPersistenceTests(ReusableAuthApiFactory factory)
         await using var scope = factory.Services.CreateAsyncScope();
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
 
-        var roles = await roleManager.Roles.OrderBy(r => r.Name).ToListAsync(Ct);
+        // Other tests create custom roles in the shared database; only the seeded ones are system roles.
+        var roles = await roleManager.Roles.Where(r => r.IsSystemRole).OrderBy(r => r.Name).ToListAsync(Ct);
 
         Assert.Equal(SystemRoles.All.Order(), roles.Select(r => r.Name!));
         Assert.All(roles, role =>

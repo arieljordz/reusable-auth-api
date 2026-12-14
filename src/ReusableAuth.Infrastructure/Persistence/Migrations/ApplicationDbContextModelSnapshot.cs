@@ -336,6 +336,193 @@ namespace ReusableAuth.Infrastructure.Persistence.Migrations
                     b.ToTable("OpenIddictTokens", (string)null);
                 });
 
+            modelBuilder.Entity("ReusableAuth.Domain.Entities.Permission", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ClientId")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClientId", "Name")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Permissions_ClientId_Name");
+
+                    b.ToTable("Permissions", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0001"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "View user accounts, their roles and permissions.",
+                            Name = "Users.View"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0002"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "View roles and their members.",
+                            Name = "Roles.View"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0003"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Create roles.",
+                            Name = "Roles.Create"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0004"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Rename roles and change their descriptions.",
+                            Name = "Roles.Update"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0005"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Delete roles that have no members.",
+                            Name = "Roles.Delete"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0006"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Add users to roles and remove them.",
+                            Name = "Roles.Assign"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0007"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "View permissions.",
+                            Name = "Permissions.View"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0008"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Create permissions of client applications.",
+                            Name = "Permissions.Create"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0009"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Rename application permissions and change their descriptions.",
+                            Name = "Permissions.Update"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000a"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Grant permissions to roles and users, and revoke them.",
+                            Name = "Permissions.Assign"
+                        });
+                });
+
+            modelBuilder.Entity("ReusableAuth.Domain.Entities.RolePermission", b =>
+                {
+                    b.Property<Guid>("RoleId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PermissionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("RoleId", "PermissionId");
+
+                    b.HasIndex("PermissionId");
+
+                    b.ToTable("RolePermissions", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0001")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0002")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0003")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0004")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0005")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0006")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0007")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0008")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0009")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000a")
+                        });
+                });
+
+            modelBuilder.Entity("ReusableAuth.Domain.Entities.UserPermission", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PermissionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("UserId", "PermissionId");
+
+                    b.HasIndex("PermissionId");
+
+                    b.ToTable("UserPermissions", (string)null);
+                });
+
             modelBuilder.Entity("ReusableAuth.Domain.Entities.UserSession", b =>
                 {
                     b.Property<Guid>("Id")
@@ -632,6 +819,36 @@ namespace ReusableAuth.Infrastructure.Persistence.Migrations
                     b.Navigation("Application");
 
                     b.Navigation("Authorization");
+                });
+
+            modelBuilder.Entity("ReusableAuth.Domain.Entities.RolePermission", b =>
+                {
+                    b.HasOne("ReusableAuth.Domain.Entities.Permission", null)
+                        .WithMany()
+                        .HasForeignKey("PermissionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("ReusableAuth.Infrastructure.Identity.ApplicationRole", null)
+                        .WithMany()
+                        .HasForeignKey("RoleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ReusableAuth.Domain.Entities.UserPermission", b =>
+                {
+                    b.HasOne("ReusableAuth.Domain.Entities.Permission", null)
+                        .WithMany()
+                        .HasForeignKey("PermissionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("ReusableAuth.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ReusableAuth.Domain.Entities.UserSession", b =>

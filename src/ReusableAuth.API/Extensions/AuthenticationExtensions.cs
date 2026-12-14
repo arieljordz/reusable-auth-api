@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
+using ReusableAuth.API.Authorization;
 using OpenIddict.Validation.AspNetCore;
 using ReusableAuth.API.Authentication;
 using ReusableAuth.API.Services;
@@ -59,6 +61,10 @@ public static class AuthenticationExtensions
         // signed-in user unless it opts out with [AllowAnonymous]. (A FallbackPolicy would also turn 404s for unknown
         // routes into 401s, because it applies to requests that match no endpoint.)
         services.AddAuthorization();
+
+        // [Authorize(Policy = PlatformPermissions.X)] checks the permission against the database on each request.
+        services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
+        services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
 
         return services;
     }

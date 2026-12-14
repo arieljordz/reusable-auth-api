@@ -1,4 +1,4 @@
-﻿# Database
+# Database
 
 SQL Server through Entity Framework Core 10. `ApplicationDbContext`
 (`src/ReusableAuth.Infrastructure/Persistence/Context`) derives from
@@ -7,15 +7,15 @@ and are applied automatically; migrations live in `Persistence/Migrations`.
 
 **Current schema:** ASP.NET Core Identity tables (migration `InitialIdentity`), `UserSessions`
 (migration `AddUserSessions`) and the OpenIddict tables (migration `AddOpenIddict`, Guid keys, mapped by
-`modelBuilder.UseOpenIddict<Guid>()`). Later phases add `Permissions` / `RolePermissions` / `UserPermissions`
-(Phase 5) and `AuditLogs` (Phase 7).
+`modelBuilder.UseOpenIddict<Guid>()`) and `Permissions` / `RolePermissions` / `UserPermissions` (migration
+`AddPermissions`). `AuditLogs` follows in Phase 7.
 
 ## Conventions
 
 - Primary keys are `uniqueidentifier` (`Guid`).
 - Timestamps are UTC `datetimeoffset` columns named `...AtUtc`. `CreatedAtUtc` and `UpdatedAtUtc` are set by
   `AuditableEntityInterceptor` for every `IAuditableEntity`; application code never sets them.
-- Enums are stored as strings (`AccountStatus` â†’ `Active`, `Disabled`) so values stay readable and reordering is safe.
+- Enums are stored as strings (`AccountStatus` → `Active`, `Disabled`) so values stay readable and reordering is safe.
 - Delete behavior is explicit. The Identity child tables cascade from their user or role (see below).
 - Unique constraints are enforced in the database, not only in validators.
 - Collection endpoints are paginated.
@@ -33,6 +33,27 @@ erDiagram
     AspNetUsers ||--o{ AspNetUserTokens : "has"
     AspNetRoles ||--o{ AspNetRoleClaims : "has"
     AspNetUsers ||--o{ UserSessions : "signs in with"
+    AspNetRoles ||--o{ RolePermissions : "grants"
+    Permissions ||--o{ RolePermissions : "granted through"
+    AspNetUsers ||--o{ UserPermissions : "holds directly"
+    Permissions ||--o{ UserPermissions : "granted to"
+
+    Permissions {
+        uniqueidentifier Id PK
+        nvarchar100 ClientId "NULL = platform permission"
+        nvarchar128 Name
+        nvarchar256 Description
+        datetimeoffset CreatedAtUtc
+        datetimeoffset UpdatedAtUtc
+    }
+    RolePermissions {
+        uniqueidentifier RoleId PK, FK
+        uniqueidentifier PermissionId PK, FK
+    }
+    UserPermissions {
+        uniqueidentifier UserId PK, FK
+        uniqueidentifier PermissionId PK, FK
+    }
     OpenIddictApplications ||--o{ OpenIddictAuthorizations : "granted"
     OpenIddictApplications ||--o{ OpenIddictTokens : "issued to"
     OpenIddictAuthorizations ||--o{ OpenIddictTokens : "contains"
@@ -157,7 +178,7 @@ erDiagram
 |---|---|---|
 | `AspNetUsers` | User accounts | Custom columns: `FirstName`, `LastName`, `Status`, `LastLoginAtUtc`, `CreatedAtUtc`, `UpdatedAtUtc`. Passwords are stored only as Identity hashes (PBKDF2). |
 | `AspNetRoles` | Roles | Custom columns: `Description`, `IsSystemRole`, `CreatedAtUtc`, `UpdatedAtUtc`. |
-| `AspNetUserRoles` | User â†” role assignments | Composite PK `(UserId, RoleId)`. |
+| `AspNetUserRoles` | User ↔ role assignments | Composite PK `(UserId, RoleId)`. |
 | `AspNetUserClaims` | Per-user claims | |
 | `AspNetRoleClaims` | Per-role claims | |
 | `AspNetUserLogins` | External login links | Reserved for future external providers. |
@@ -167,6 +188,9 @@ erDiagram
 | `OpenIddictAuthorizations` | Grants of scopes from a user to a client | `Permanent` rows record consent; `AdHoc` rows group the tokens of one sign-in so reuse detection can revoke them together. |
 | `OpenIddictScopes` | Scopes with extra metadata | Seeded: `reusableauth.api`, whose resource `reusableauth-api` becomes the access token audience. Standard OIDC scopes need no row. |
 | `OpenIddictTokens` | Issued codes, access and refresh tokens | One row per token (status `valid`, `redeemed`, `revoked`, ...) so revocation and reuse detection work. Access, ID and refresh token rows hold metadata only; authorization code rows also hold the (encrypted, 5-minute) code itself. |
+| `Permissions` | Platform and application permissions | `ClientId` NULL: a platform permission guarding the management API (seeded, read-only). Otherwise the client application the permission belongs to; the client id is not a foreign key because OpenIddict owns that table (Phase 6 removes a client's permissions with the client). |
+| `RolePermissions` | Permissions granted to roles | Composite PK `(RoleId, PermissionId)`. |
+| `UserPermissions` | Permissions granted to users directly | Composite PK `(UserId, PermissionId)`. Optional; most grants go through roles. |
 | `__EFMigrationsHistory` | Applied migrations | Managed by EF Core. |
 
 ## Relationships and delete behavior
@@ -180,6 +204,10 @@ erDiagram
 | `AspNetUserTokens.UserId` | `AspNetUsers` | Cascade |
 | `AspNetRoleClaims.RoleId` | `AspNetRoles` | Cascade |
 | `UserSessions.UserId` | `AspNetUsers` | Cascade |
+| `RolePermissions.RoleId` | `AspNetRoles` | Cascade (roles with members cannot be deleted; their grants go with them) |
+| `RolePermissions.PermissionId` | `Permissions` | Cascade |
+| `UserPermissions.UserId` | `AspNetUsers` | Cascade |
+| `UserPermissions.PermissionId` | `Permissions` | Cascade |
 | `OpenIddictAuthorizations.ApplicationId` | `OpenIddictApplications` | No action (OpenIddict deletes dependants itself) |
 | `OpenIddictTokens.ApplicationId` | `OpenIddictApplications` | No action (as above) |
 | `OpenIddictTokens.AuthorizationId` | `OpenIddictAuthorizations` | No action (as above) |
@@ -196,6 +224,9 @@ erDiagram
 | `IX_AspNetUserLogins_UserId` | `AspNetUserLogins` | `UserId` | no | |
 | `IX_AspNetRoleClaims_RoleId` | `AspNetRoleClaims` | `RoleId` | no | |
 | `IX_UserSessions_UserId_Active` | `UserSessions` | `UserId`, `RevokedAtUtc`, `ExpiresAtUtc` | no | |
+| `IX_Permissions_ClientId_Name` | `Permissions` | `ClientId`, `Name` | yes (case-insensitive collation; NULLs compare equal, so platform names are unique too) | none |
+| `IX_RolePermissions_PermissionId` | `RolePermissions` | `PermissionId` | no | |
+| `IX_UserPermissions_PermissionId` | `UserPermissions` | `PermissionId` | no | |
 | `IX_OpenIddictApplications_ClientId` | `OpenIddictApplications` | `ClientId` | yes | `IS NOT NULL` |
 | `IX_OpenIddictAuthorizations_ApplicationId_Status_Subject_Type` | `OpenIddictAuthorizations` | `ApplicationId`, `Status`, `Subject`, `Type` | no | |
 | `IX_OpenIddictScopes_Name` | `OpenIddictScopes` | `Name` | yes | `IS NOT NULL` |
@@ -215,7 +246,14 @@ environment gets them from the migration itself. Ids are fixed:
 | Manager | `0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0003` |
 | User | `0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0004` |
 
-No users are seeded. Bootstrapping the first SuperAdmin account is planned with the role management work (Phase 5).
+The ten platform permissions (`Persistence/Seed/PlatformPermissionSeed.cs`, ids `6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0001`
+to `...000a`) are seeded the same way, and granted to the Admin role. SuperAdmin has no rows: it holds every platform
+permission implicitly. Adding a platform permission means a constant in `PlatformPermissions`, an entry in the seed
+and a migration.
+
+No users are seeded. To create the first administrator, register and verify an account, then set
+`Bootstrap:SuperAdminEmail` to its email and restart: while no SuperAdmin exists, that account gets the role. Remove
+the setting afterwards.
 
 ## Migrations
 

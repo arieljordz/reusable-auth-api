@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using ReusableAuth.Infrastructure.Identity;
 using ReusableAuth.Infrastructure.OpenIddict;
 using ReusableAuth.Infrastructure.Persistence.Context;
 
@@ -12,7 +13,8 @@ public static class DatabaseInitializer
     /// <summary>
     /// Applies pending migrations when <see cref="DatabaseOptions.ApplyMigrationsOnStartup"/> is on (Development only by
     /// default), then seeds the OpenID Connect scopes and configured clients when <see cref="DatabaseOptions.SeedOnStartup"/>
-    /// is on. Production should run migrations as a deployment step, not from every app instance.
+    /// is on. Production should run migrations as a deployment step, not from every app instance. Finally, if
+    /// <see cref="BootstrapOptions.SuperAdminEmail"/> is set and no SuperAdmin exists, makes that account SuperAdmin.
     /// </summary>
     public static async Task InitializeDatabaseAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -39,6 +41,12 @@ public static class DatabaseInitializer
         if (options.SeedOnStartup)
         {
             await services.SeedOpenIddictAsync(cancellationToken);
+        }
+
+        if (services.GetRequiredService<IOptions<BootstrapOptions>>().Value.SuperAdminEmail is { Length: > 0 } superAdminEmail)
+        {
+            await using var scope = services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<SuperAdminBootstrapper>().RunAsync(superAdminEmail, cancellationToken);
         }
     }
 }

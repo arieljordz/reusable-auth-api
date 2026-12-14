@@ -59,10 +59,30 @@ with a `Retry-After` header), 500 (generic message only). See
 | DELETE | `/api/v1/sessions/{id}` | session | | 200 |
 | POST | `/api/v1/sessions/revoke-others` | session | | 200 |
 | GET | `/api/v1/users/me` | session | | 200 |
+| GET | `/api/v1/users` | `Users.View` | | 200 (paged) |
+| GET | `/api/v1/users/{id}` | `Users.View` | | 200 |
+| POST | `/api/v1/users/{id}/permissions` | `Permissions.Assign` | | 200 |
+| DELETE | `/api/v1/users/{id}/permissions/{permissionId}` | `Permissions.Assign` | | 200 |
+| GET | `/api/v1/roles` | `Roles.View` | | 200 (paged) |
+| GET | `/api/v1/roles/{id}` | `Roles.View` | | 200 |
+| POST | `/api/v1/roles` | `Roles.Create` | | 201 |
+| PUT | `/api/v1/roles/{id}` | `Roles.Update` | | 200 |
+| DELETE | `/api/v1/roles/{id}` | `Roles.Delete` | | 200 |
+| GET | `/api/v1/roles/{id}/users` | `Roles.View` | | 200 (paged) |
+| POST | `/api/v1/roles/{id}/users` | `Roles.Assign` | | 200 |
+| DELETE | `/api/v1/roles/{id}/users/{userId}` | `Roles.Assign` | | 200 |
+| POST | `/api/v1/roles/{id}/permissions` | `Permissions.Assign` | | 200 |
+| DELETE | `/api/v1/roles/{id}/permissions/{permissionId}` | `Permissions.Assign` | | 200 |
+| GET | `/api/v1/permissions` | `Permissions.View` | | 200 (paged) |
+| GET | `/api/v1/permissions/{id}` | `Permissions.View` | | 200 |
+| POST | `/api/v1/permissions` | `Permissions.Create` | | 201 |
+| PUT | `/api/v1/permissions/{id}` | `Permissions.Update` | | 200 |
 | GET | `/health` | anonymous | | 200 `Healthy` (plain text) |
 
 "session" means a session cookie or a bearer access token (see [Authentication](#authentication)). With a bearer
-token, `logout` ends the sign-in session the token belongs to, and with it every token of that session.
+token, `logout` ends the sign-in session the token belongs to, and with it every token of that session. A permission
+name (`Users.View`, ...) means a session whose user holds that platform permission; otherwise the answer is 401 (not
+signed in) or 403. See [Roles and permissions](#roles-and-permissions).
 
 Rate limits are per client IP, fixed windows: **authentication** 10 requests/minute, **account-email** 5 requests per
 15 minutes, **token** 60 requests/minute (configurable under `RateLimiting`). Verification and reset emails are additionally limited to one per
@@ -159,8 +179,105 @@ Revoke one session (404 if it is not an active session of the caller), or all bu
 ```json
 { "success": true, "message": "Operation completed successfully.", "data": {
   "id": "5b1f...", "email": "ada@example.com", "firstName": "Ada", "lastName": "Lovelace", "emailConfirmed": true,
-  "status": "Active", "roles": [ "User" ], "createdAtUtc": "...", "lastLoginAtUtc": "..." }, "errors": null }
+  "status": "Active", "roles": [ "User" ], "permissions": [], "createdAtUtc": "...", "lastLoginAtUtc": "..." },
+  "errors": null }
 ```
+
+`permissions` lists the platform permissions the user holds now (useful to show or hide admin features).
+
+## Roles and permissions
+
+**Platform permissions** guard this API and are fixed: `Users.View`, `Roles.View`, `Roles.Create`, `Roles.Update`,
+`Roles.Delete`, `Roles.Assign`, `Permissions.View`, `Permissions.Create`, `Permissions.Update`, `Permissions.Assign`.
+The Admin role holds all of them; SuperAdmin holds all of them implicitly. **Application permissions** belong to one
+client application (for example `Products.View` of `ecommerce-app`); they are created here and reach the application
+in access tokens (see [Access token claims](#access-token-claims)). Grant either kind to roles or directly to users.
+
+Permissions are checked against the database on every request, so a change applies to the user's next request, even
+with an access token issued before it.
+
+Beyond the endpoint permission, these rules apply (403 with the reason as `message`):
+
+- Only a SuperAdmin can add or remove members of the SuperAdmin and Admin roles, change those roles, or change the
+  roles or direct permissions of a user who has one of them.
+- Platform permissions can only be granted or revoked by someone who holds them, directly or as part of a role's
+  membership. Application permissions have no such rule; `Permissions.Assign` covers them.
+- The last SuperAdmin cannot be removed from the role (409).
+
+### Collections
+
+List endpoints take `page` (from 1, default 1), `pageSize` (1-100, default 20) and, where noted, `search`:
+
+```json
+{ "success": true, "message": "Operation completed successfully.", "data": {
+  "items": [ ... ], "page": 1, "pageSize": 20, "totalCount": 42, "totalPages": 3 }, "errors": null }
+```
+
+`GET /api/v1/users?search=ada` matches the start of the email, first name or last name. `GET /api/v1/roles?search=ed`
+matches the start of the role name. `GET /api/v1/permissions` also takes `clientId` (one application) or
+`platform=true|false`.
+
+### POST /api/v1/roles · PUT /api/v1/roles/{id}
+
+```json
+{ "name": "Content Editors", "description": "Edit and publish articles." }
+```
+
+Names: up to 64 characters, start with a letter, then letters, digits, spaces, `.`, `_`, `-`; unique ignoring case
+(409 otherwise). System roles (SuperAdmin, Admin, Manager, User) keep their name and cannot be deleted (409). A role
+that still has members cannot be deleted (409). Responses carry the role:
+
+```json
+{ "id": "1d2c...", "name": "Content Editors", "description": "Edit and publish articles.", "isSystemRole": false,
+  "userCount": 0, "createdAtUtc": "...", "updatedAtUtc": null }
+```
+
+`GET /api/v1/roles/{id}` adds `permissions` (the permissions granted to the role).
+
+### POST /api/v1/roles/{id}/users
+
+```json
+{ "userId": "5b1f..." }
+```
+
+Adds the user to the role (`message`: "User added to the role." or "The user already has this role.").
+`DELETE /api/v1/roles/{id}/users/{userId}` removes them (404 if they did not have it).
+
+### POST /api/v1/permissions · PUT /api/v1/permissions/{id}
+
+```json
+{ "clientId": "ecommerce-app", "name": "Products.View", "description": "See the product catalog." }
+```
+
+`clientId` must be a registered client application (400 otherwise) and cannot be changed later. Names are
+dot-separated segments that start with a letter (`Products.View`, `Orders.Refund.Approve`), up to 128 characters,
+unique per application ignoring case. Platform permissions cannot be created or changed (409).
+
+```json
+{ "id": "7f3e...", "name": "Products.View", "description": "See the product catalog.", "clientId": "ecommerce-app",
+  "isPlatform": false, "createdAtUtc": "...", "updatedAtUtc": null }
+```
+
+### POST /api/v1/roles/{id}/permissions · POST /api/v1/users/{id}/permissions
+
+```json
+{ "permissionId": "7f3e..." }
+```
+
+Grants the permission to the role or (directly) to the user; granting it again succeeds without change. The matching
+`DELETE .../permissions/{permissionId}` revokes it (404 if it was not granted that way).
+
+### GET /api/v1/users/{id}
+
+```json
+{ "id": "5b1f...", "email": "ada@example.com", "firstName": "Ada", "lastName": "Lovelace", "emailConfirmed": true,
+  "status": "Active", "createdAtUtc": "...", "lastLoginAtUtc": "...",
+  "roles": [ "Content Editors", "User" ],
+  "directPermissions": [ { "id": "7f3e...", "name": "Products.View", "clientId": "ecommerce-app", ... } ],
+  "platformPermissions": [] }
+```
+
+`platformPermissions` is everything the user holds on the platform now, through roles or directly.
 
 ## OpenID Connect endpoints
 
@@ -178,8 +295,9 @@ Standard protocol endpoints, served by OpenIddict. Clients should read them from
 | POST | `/connect/introspect` | Token status for confidential clients that presented, or are the audience of, the token (RFC 7662). |
 
 Supported: `response_type=code` only, PKCE `S256` (required), grant types `authorization_code`, `refresh_token`,
-`client_credentials`. Scopes: `openid`, `profile`, `email`, `roles`, `offline_access` (refresh tokens), and
-`reusableauth.api` (access to the management API).
+`client_credentials`. Scopes: `openid`, `profile`, `email`, `roles`, `offline_access` (refresh tokens),
+`reusableauth.api` (access to the management API) and `permissions` (the user's permissions for the requesting
+application).
 
 ### Authorization request
 
@@ -231,4 +349,7 @@ Errors use the OAuth format with status 400 (401 for client authentication failu
 
 `sub` (user id, or client id for client credentials), `sid` (session id), `aud` (`reusableauth-api` when the
 `reusableauth.api` scope was granted), `client_id`, `scope`, `iss`, `exp`, `iat`, plus `name` / `given_name` /
-`family_name` with `profile`, `email` / `email_verified` with `email`, and `role` with `roles`.
+`family_name` with `profile`, `email` / `email_verified` with `email`, `role` with `roles`, and `permission` with
+`permissions`: the user's permissions of the client application the token was issued to (never another application's,
+and never platform permissions). Like `role`, it is a string for one value and an array for several. Only the access
+token carries it, and it is refreshed whenever the token is.

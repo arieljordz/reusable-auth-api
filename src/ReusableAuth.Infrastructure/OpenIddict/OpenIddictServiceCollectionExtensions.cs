@@ -49,10 +49,12 @@ public static class OpenIddictServiceCollectionExtensions
                     .RequireProofKeyForCodeExchange();
 
                 options.RegisterScopes(
-                    Scopes.OpenId, Scopes.Profile, Scopes.Email, Scopes.Roles, Scopes.OfflineAccess, OidcConstants.ApiScope);
+                    Scopes.OpenId, Scopes.Profile, Scopes.Email, Scopes.Roles, Scopes.OfflineAccess, OidcConstants.ApiScope,
+                    OidcConstants.PermissionsScope);
                 options.RegisterClaims(
                     Claims.Subject, Claims.Name, Claims.GivenName, Claims.FamilyName, Claims.Email, Claims.EmailVerified,
-                    Claims.Role, Claims.AuthenticationTime, Domain.Constants.AuthClaimTypes.SessionId);
+                    Claims.Role, Claims.AuthenticationTime, Domain.Constants.AuthClaimTypes.SessionId,
+                    Domain.Constants.AuthClaimTypes.Permission);
 
                 // Plain signed JWTs (JWS), so resource servers on any stack can validate access tokens with the JWKS.
                 options.DisableAccessTokenEncryption();

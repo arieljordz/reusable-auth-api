@@ -27,12 +27,13 @@ public static partial class OidcClientRules
     public static readonly FrozenSet<string> SupportedScopes = new[]
     {
         Scopes.OpenId, Scopes.Profile, Scopes.Email, Scopes.Roles, Scopes.OfflineAccess, OidcConstants.ApiScope,
+        OidcConstants.PermissionsScope,
     }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>Scopes that describe a signed-in user, so they need the authorization code flow.</summary>
     private static readonly FrozenSet<string> UserScopes = new[]
     {
-        Scopes.OpenId, Scopes.Profile, Scopes.Email, Scopes.Roles, Scopes.OfflineAccess,
+        Scopes.OpenId, Scopes.Profile, Scopes.Email, Scopes.Roles, Scopes.OfflineAccess, OidcConstants.PermissionsScope,
     }.ToFrozenSet(StringComparer.Ordinal);
 
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{2,99}$", RegexOptions.CultureInvariant)]

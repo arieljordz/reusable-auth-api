@@ -31,6 +31,11 @@ public static class OidcClaims
                 yield return Destinations.IdentityToken;
                 break;
 
+            // Application permissions are for the client's API, so only the access token carries them.
+            case AuthClaimTypes.Permission when identity?.HasScope(OidcConstants.PermissionsScope) == true:
+                yield return Destinations.AccessToken;
+                break;
+
             // Everything else (including any security stamp) stays out of tokens.
             default:
                 yield break;

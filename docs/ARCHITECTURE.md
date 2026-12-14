@@ -161,6 +161,47 @@ Where each piece lives:
 
 Every controller endpoint requires an authenticated caller by default (`MapControllers().RequireAuthorization()`);
 anonymous endpoints opt out with `[AllowAnonymous]`. The default scheme `CookieOrBearer` authenticates with the bearer
-token when an `Authorization: Bearer` header is present, otherwise with the session cookie. Roles are in the cookie
-and (with the `roles` scope) in tokens, but nothing checks them yet: role and permission-based policies, and the
-permission authorization handler, come in Phase 5.
+token when an `Authorization: Bearer` header is present, otherwise with the session cookie.
+
+### Permissions, not roles, guard endpoints
+
+Endpoints name a permission: `[Authorize(Policy = PlatformPermissions.RolesView)]`. Roles are only a way to hand out
+permissions, so nothing checks role names directly.
+
+```text
+Request ──► authentication (cookie or bearer) ──► authorization
+                                                   │ PermissionPolicyProvider: "Roles.View" → policy
+                                                   │   { authenticated user, PermissionRequirement("Roles.View") }
+                                                   │ PermissionAuthorizationHandler
+                                                   │   user id from the principal (cookie: NameIdentifier, token: sub)
+                                                   │   IPermissionService.GetAuthorityAsync(userId)  ← database, cached per request
+                                                   └   held? → handler   not held → 403   anonymous → 401
+Handler ──► AdministrationGuard: may the caller do this to *this* role / user / permission? (403 with the reason)
+```
+
+- **Platform permissions** (`Domain/Constants/PlatformPermissions`) guard this API. They are constants, seeded by
+  migration, and double as policy names, so a misspelt policy fails instead of silently allowing access (a unit test
+  checks every policy on every controller).
+- **Application permissions** are rows with a `ClientId`. ReusableAuth never checks them; it puts the user's
+  permissions of the requesting client into its access tokens (`permissions` scope), and the client application
+  enforces them in its own business logic.
+- **Effective permissions** = permissions of the user's roles ∪ direct user permissions. An active SuperAdmin holds
+  every platform permission implicitly (no rows), but no application permission. Accounts that are not active and
+  verified hold nothing.
+- **Freshness.** Platform permissions are read from the database on each request, never from token or cookie claims,
+  so revoking a role or permission takes effect on the next request even for a 15-minute access token. Application
+  permissions in tokens are as fresh as the token (rebuilt on every refresh).
+- **No escalation.** The endpoint permission decides who may use an operation; `AdministrationRules` (Application,
+  pure functions) decide on what: administrative roles and administrators are SuperAdmin-only, and nobody can grant or
+  revoke platform permissions they do not hold. The last SuperAdmin cannot be removed (checked atomically in a
+  serializable transaction).
+- **First administrator.** `Bootstrap:SuperAdminEmail` makes an existing, verified account SuperAdmin at startup,
+  only while there is none (`Infrastructure/Identity/SuperAdminBootstrapper`).
+
+| Concern | Layer |
+|---|---|
+| `Permission`, `RolePermission`, `UserPermission`, `PlatformPermissions` | Domain |
+| Role, permission and user-admin use cases, validators, `AdministrationRules` / `AdministrationGuard` | Application `Features/Roles`, `Features/Permissions`, `Features/Users`, `Common/Authorization` |
+| `IPermissionService`, `IRoleService`, `IPermissionRepository`, `IClientDirectory` | Application `Common/Interfaces` |
+| `PermissionService` (effective permissions), `RoleService` (Identity `RoleManager`), `PermissionRepository`, seeding | Infrastructure |
+| `PermissionPolicyProvider`, `PermissionAuthorizationHandler`, controllers | API `Authorization/`, `Controllers/` |

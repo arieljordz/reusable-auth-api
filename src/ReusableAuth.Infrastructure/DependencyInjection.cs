@@ -13,6 +13,7 @@ using ReusableAuth.Infrastructure.Persistence;
 using ReusableAuth.Infrastructure.Persistence.Context;
 using ReusableAuth.Infrastructure.Persistence.Interceptors;
 using ReusableAuth.Infrastructure.Repositories;
+using ReusableAuth.Infrastructure.Security;
 using ReusableAuth.Infrastructure.Services;
 
 namespace ReusableAuth.Infrastructure;
@@ -28,6 +29,7 @@ public static class DependencyInjection
         services.AddEmail();
         services.AddIdentityServices();
         services.AddOpenIddictServices();
+        services.AddAuthorizationServices();
 
         return services;
     }
@@ -68,6 +70,23 @@ public static class DependencyInjection
         });
 
         services.AddScoped<ISessionRepository, SessionRepository>();
+
+        return services;
+    }
+
+    /// <summary>Roles, permissions, and creating the first SuperAdmin.</summary>
+    private static IServiceCollection AddAuthorizationServices(this IServiceCollection services)
+    {
+        services.AddScoped<IRoleService, RoleService>();
+        services.AddScoped<IPermissionRepository, PermissionRepository>();
+        services.AddScoped<IPermissionService, PermissionService>();
+        services.AddScoped<IClientDirectory, ClientDirectory>();
+
+        services.AddOptions<BootstrapOptions>()
+            .BindConfiguration(BootstrapOptions.SectionName)
+            .Validate(options => options.IsValid(), "Bootstrap:SuperAdminEmail must be an email address when set.")
+            .ValidateOnStart();
+        services.AddScoped<SuperAdminBootstrapper>();
 
         return services;
     }

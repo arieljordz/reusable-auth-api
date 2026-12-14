@@ -11,6 +11,9 @@ internal static class SystemRoleSeed
 {
     private static readonly DateTimeOffset SeededAtUtc = new(2026, 12, 13, 0, 0, 0, TimeSpan.Zero);
 
+    public static readonly Guid SuperAdminRoleId = Guid.Parse("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0001");
+    public static readonly Guid AdminRoleId = Guid.Parse("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002");
+
     public static IReadOnlyList<ApplicationRole> Roles { get; } =
     [
         Create("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0001", SystemRoles.SuperAdmin,

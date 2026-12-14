@@ -37,6 +37,7 @@ public sealed class OidcAuthorizationService(
     IOpenIddictAuthorizationManager authorizationManager,
     IOpenIddictScopeManager scopeManager,
     ISessionRepository sessions,
+    IPermissionService permissionService,
     TimeProvider timeProvider)
 {
     private const string AccountUnavailable = "The account is not allowed to sign in.";
@@ -91,7 +92,7 @@ public sealed class OidcAuthorizationService(
             return new OidcOutcome.ConsentRequired(name, await DescribeScopesAsync(scopes, cancellationToken));
         }
 
-        var identity = await CreateUserIdentityAsync(user, signedIn, scopes, cancellationToken);
+        var identity = await CreateUserIdentityAsync(user, signedIn, request.ClientId!, scopes, cancellationToken);
 
         if (consentScreenNeeded && !hasConsent)
         {
@@ -141,7 +142,7 @@ public sealed class OidcAuthorizationService(
         // Keep OpenIddict's own claims (scopes, resources, authorization id, sid, auth_time) and refresh the user's.
         var identity = new ClaimsIdentity(
             redeemed.Claims, TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role);
-        await ApplyUserClaimsAsync(identity, user);
+        await ApplyUserClaimsAsync(identity, user, request.ClientId!, cancellationToken);
         identity.SetDestinations(OidcClaims.GetDestinations);
 
         return new OidcOutcome.SignIn(new ClaimsPrincipal(identity));
@@ -182,6 +183,7 @@ public sealed class OidcAuthorizationService(
     private async Task<ClaimsIdentity> CreateUserIdentityAsync(
         ApplicationUser user,
         SignedInUser signedIn,
+        string clientId,
         ImmutableArray<string> scopes,
         CancellationToken cancellationToken)
     {
@@ -195,7 +197,7 @@ public sealed class OidcAuthorizationService(
             identity.SetClaim(Claims.AuthenticationTime, authenticatedAt.ToUnixTimeSeconds());
         }
 
-        await ApplyUserClaimsAsync(identity, user);
+        await ApplyUserClaimsAsync(identity, user, clientId, cancellationToken);
         identity.SetDestinations(OidcClaims.GetDestinations);
         return identity;
     }
@@ -215,9 +217,22 @@ public sealed class OidcAuthorizationService(
         return new OidcOutcome.SignIn(new ClaimsPrincipal(identity));
     }
 
-    /// <summary>Sets the user's current claims, replacing older values; empty values remove the claim.</summary>
-    private async Task ApplyUserClaimsAsync(ClaimsIdentity identity, ApplicationUser user)
+    /// <summary>
+    /// Sets the user's current claims, replacing older values; empty values remove the claim. With the "permissions"
+    /// scope, adds the user's permissions of this client application (never another client's, nor platform ones).
+    /// </summary>
+    private async Task ApplyUserClaimsAsync(
+        ClaimsIdentity identity,
+        ApplicationUser user,
+        string clientId,
+        CancellationToken cancellationToken)
     {
+        identity.SetClaims(
+            AuthClaimTypes.Permission,
+            identity.HasScope(OidcConstants.PermissionsScope)
+                ? [.. await permissionService.GetClientPermissionsAsync(user.Id, clientId, cancellationToken)]
+                : []);
+
         identity.SetClaim(Claims.Subject, user.Id.ToString())
             .SetClaim(Claims.Email, user.Email)
             .SetClaim(Claims.EmailVerified, user.EmailConfirmed)
@@ -249,6 +264,7 @@ public sealed class OidcAuthorizationService(
                 Scopes.Profile => "See your name",
                 Scopes.Email => "See your email address",
                 Scopes.Roles => "See your roles",
+                OidcConstants.PermissionsScope => "See what you are allowed to do in this application",
                 Scopes.OfflineAccess => "Keep you signed in while you are away",
                 _ => await scopeManager.FindByNameAsync(scope, cancellationToken) is { } entity
                     ? await scopeManager.GetLocalizedDisplayNameAsync(entity, cancellationToken) ?? scope

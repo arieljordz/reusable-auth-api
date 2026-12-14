@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using ReusableAuth.Application.Common.Interfaces;
+using ReusableAuth.Application.Common.Models;
 using ReusableAuth.Infrastructure.Persistence.Context;
 
 namespace ReusableAuth.Infrastructure.Identity;
@@ -27,6 +28,25 @@ internal sealed class IdentityService(
         var user = await userManager.Users.AsNoTracking()
             .FirstOrDefaultAsync(u => u.NormalizedEmail == normalized, cancellationToken);
         return user is null ? null : ToAccount(user);
+    }
+
+    public async Task<PagedResult<UserAccount>> ListUsersAsync(string? search, PageRequest page, CancellationToken cancellationToken)
+    {
+        var query = userManager.Users.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            var normalized = userManager.NormalizeEmail(term) ?? string.Empty;
+            query = query.Where(u => u.NormalizedEmail!.StartsWith(normalized)
+                                     || u.FirstName!.StartsWith(term)
+                                     || u.LastName!.StartsWith(term));
+        }
+
+        var total = await query.CountAsync(cancellationToken);
+        var users = await query.OrderBy(u => u.NormalizedEmail).Skip(page.Skip).Take(page.PageSize)
+            .ToListAsync(cancellationToken);
+
+        return new PagedResult<UserAccount>([.. users.Select(ToAccount)], page.Page, page.PageSize, total);
     }
 
     public async Task<IReadOnlyList<string>> GetRolesAsync(Guid userId, CancellationToken cancellationToken)
@@ -188,7 +208,7 @@ internal sealed class IdentityService(
         await userManager.FindByIdAsync(userId.ToString())
         ?? throw new InvalidOperationException($"User {userId} does not exist.");
 
-    private static UserAccount ToAccount(ApplicationUser user) => new(
+    internal static UserAccount ToAccount(ApplicationUser user) => new(
         user.Id,
         user.Email ?? string.Empty,
         user.FirstName,
@@ -215,7 +235,7 @@ internal sealed class IdentityService(
     private static IdentityOperationResult InvalidToken() =>
         IdentityOperationResult.Failed(new IdentityFailure(IIdentityService.InvalidTokenCode, "Invalid token."));
 
-    private static IdentityOperationResult Map(IdentityResult result) =>
+    internal static IdentityOperationResult Map(IdentityResult result) =>
         result.Succeeded ? IdentityOperationResult.Success : Failed(result.Errors);
 
     private static IdentityOperationResult Failed(IEnumerable<IdentityError> errors) =>

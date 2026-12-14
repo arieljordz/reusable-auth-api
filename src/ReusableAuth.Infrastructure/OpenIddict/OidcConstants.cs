@@ -9,6 +9,9 @@ public static class OidcConstants
     /// <summary>Audience ("aud") of access tokens for the management API; the API only accepts tokens carrying it.</summary>
     public const string ApiAudience = "reusableauth-api";
 
+    /// <summary>Scope a client requests to receive the user's permissions for that client in the access token.</summary>
+    public const string PermissionsScope = "permissions";
+
     public static class Endpoints
     {
         public const string Authorize = "connect/authorize";
