@@ -1,0 +1,26 @@
+@model ConsentViewModel
+@{
+    ViewData["Title"] = "Allow access";
+}
+
+<h1>Allow @Model.ApplicationName to access your account?</h1>
+
+<p>@Model.ApplicationName will be able to:</p>
+<ul class="scopes">
+    @foreach (var scope in Model.Scopes)
+    {
+        <li>@scope.Description</li>
+    }
+</ul>
+<p class="muted">You can sign out of the application at any time.</p>
+
+<form method="post" action="~/connect/authorize" asp-antiforgery="true">
+    @foreach (var parameter in Model.Parameters)
+    {
+        <input type="hidden" name="@parameter.Key" value="@parameter.Value" />
+    }
+    <div class="actions">
+        <button type="submit" name="submit.Deny" value="deny" class="secondary">Deny</button>
+        <button type="submit" name="submit.Accept" value="accept">Allow</button>
+    </div>
+</form>

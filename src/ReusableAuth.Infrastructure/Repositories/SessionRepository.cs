@@ -17,6 +17,11 @@ internal sealed class SessionRepository(ApplicationDbContext dbContext) : ISessi
     public Task<UserSession?> GetAsync(Guid sessionId, CancellationToken cancellationToken) =>
         dbContext.UserSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken);
 
+    public Task<bool> IsActiveAsync(Guid sessionId, Guid userId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        dbContext.UserSessions.AnyAsync(
+            s => s.Id == sessionId && s.UserId == userId && s.RevokedAtUtc == null && s.ExpiresAtUtc > nowUtc,
+            cancellationToken);
+
     public async Task<IReadOnlyList<UserSession>> ListActiveAsync(
         Guid userId,
         DateTimeOffset nowUtc,

@@ -1,5 +1,9 @@
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
+using ReusableAuth.API.Configuration;
 using ReusableAuth.API.Middleware;
 using ReusableAuth.Application.Common.Models;
 
@@ -11,7 +15,8 @@ public static class ServiceCollectionExtensions
     {
         services.AddRouting(options => options.LowercaseUrls = true);
 
-        services.AddControllers()
+        // Views only serve the hosted login, consent and logout pages; everything else is JSON.
+        services.AddControllersWithViews()
             .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
         services.Configure<ApiBehaviorOptions>(options =>
             options.InvalidModelStateResponseFactory = context =>
@@ -32,9 +37,32 @@ public static class ServiceCollectionExtensions
 
         services.AddApiAuthentication();
         services.AddApiRateLimiting();
+        services.AddProtocolCors();
 
         services.AddHealthChecks();
         services.AddSwaggerDocumentation();
+
+        return services;
+    }
+
+    private static IServiceCollection AddProtocolCors(this IServiceCollection services)
+    {
+        services.AddOptions<ProtocolCorsOptions>()
+            .BindConfiguration(ProtocolCorsOptions.SectionName)
+            .Validate(
+                options => options.AllowedOrigins.All(ProtocolCorsOptions.IsValidOrigin),
+                "Cors:AllowedOrigins must contain exact origins such as https://app.example.com (HTTP only for localhost), " +
+                "without paths, trailing slashes or wildcards.")
+            .ValidateOnStart();
+
+        services.AddCors();
+        services.AddOptions<CorsOptions>()
+            .Configure<IOptions<ProtocolCorsOptions>>((cors, protocol) =>
+                cors.AddPolicy(ProtocolCorsOptions.PolicyName, policy => policy
+                    .WithOrigins([.. protocol.Value.AllowedOrigins])
+                    .WithMethods(HttpMethods.Get, HttpMethods.Post)
+                    .WithHeaders(HeaderNames.Authorization, HeaderNames.ContentType)
+                    .SetPreflightMaxAge(TimeSpan.FromMinutes(10))));
 
         return services;
     }

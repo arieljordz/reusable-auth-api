@@ -49,8 +49,8 @@ builder.Services
 `AccountStatus` and `IAuditableEntity`. Application code will reach users and roles through interfaces defined in
 Application and implemented in Infrastructure (from Phase 3), and will always return DTOs, never Identity entities.
 
-Identity is registered with `AddIdentityCore` (no cookie schemes yet). Sign-in, token providers and the
-authentication schemes are added in Phases 3 and 4.
+Identity is registered with `AddIdentityCore`; the API host adds the authentication schemes (session cookie, and
+OpenIddict validation for bearer tokens).
 
 ## CQRS request pipeline
 
@@ -98,7 +98,7 @@ secret manager, never from committed files.
 ## Authentication flow
 
 ReusableAuth signs users in to **itself** with a cookie session. Client applications then get tokens through
-OpenID Connect (Phase 4), which reuses that session. Login never returns tokens: the password grant is not supported.
+OpenID Connect, which reuses that session. Login never returns tokens: the password grant is not supported.
 
 ```text
 Browser ──POST /api/v1/auth/login──► AuthController ──► LoginCommand ──► LoginCommandHandler
@@ -113,8 +113,37 @@ Browser ──GET /api/v1/users/me (cookie)──► cookie handler
                                              not revoked, not expired → continue (else 401 and cookie cleared)
 ```
 
-Phase 4 adds: client app → `/connect/authorize` → (no session: login page → `/api/v1/auth/login`) → authorization code
-→ `/connect/token` with PKCE → access and refresh tokens tied to the session id.
+### OpenID Connect (Authorization Code + PKCE)
+
+```text
+Client app ──302──► GET /connect/authorize?client_id&redirect_uri&scope&code_challenge&state&nonce
+                     │ OpenIddict validates client, exact redirect URI, scopes, PKCE (before any controller code)
+                     │ AuthorizationController: session cookie valid? (same per-request session check)
+                     ├─ no  ──302──► /account/login (hosted page, antiforgery) ── LoginCommand ── session + cookie
+                     │               └─302──► back to /connect/authorize
+                     ├─ Explicit client, no stored consent ──► consent page ──POST Accept──► permanent authorization
+                     └─ OidcAuthorizationService builds the principal (sub, sid, auth_time, scoped claims)
+                        ──► SignIn ──302──► redirect_uri?code&state&iss
+
+Client app ──POST /connect/token (code + code_verifier)──► OpenIddict validates code, PKCE, client
+                     │ RejectEndedSessionServerTokens: is the token's session (sid) still active?
+                     └ OidcAuthorizationService.ExchangeAsync: account still usable, claims refreshed
+◄── access token (JWT, RS256, aud reusableauth-api when that scope is granted), ID token, refresh token
+
+Client app ──GET /api/v1/users/me, Authorization: Bearer──► CookieOrBearer policy scheme → OpenIddict validation
+                     │ signature, issuer, audience, lifetime; token and authorization entries not revoked
+                     └ RejectEndedSessionAccessTokens: session still active
+```
+
+Refresh tokens rotate on every use; replaying a used one revokes the whole chain. Every user token carries the session
+id, so logout, session revocation and password changes end the tokens with the session (see SECURITY.md).
+
+**Layering of the protocol endpoints.** The OIDC endpoints are framework adapters, not use cases: OpenIddict does the
+protocol work in the authentication middleware and hands the remaining decisions to `AuthorizationController` (API).
+The controller only handles HTTP (redirects, views, sign-in results); the decisions (account checks, consent, claims
+and destinations) live in `Infrastructure/OpenIddict/OidcAuthorizationService`, next to the OpenIddict managers they
+need. The hosted login page reuses the Application `LoginCommand`, and logout reuses `LogoutCommand`, so lockout,
+verification and session rules stay in one place.
 
 Where each piece lives:
 
@@ -124,10 +153,14 @@ Where each piece lives:
 | Abstractions: `IIdentityService`, `ISessionRepository`, `IAuthenticationCookieService`, `IEmailSender`, `IRequestContext`, `IActionThrottle` | Application `Common/Interfaces` |
 | `UserSession` entity and rules (expiry, revocation, activity) | Domain |
 | Identity (`UserManager`, `SignInManager`), token providers, EF repository, email senders | Infrastructure |
-| Cookie scheme and per-request session validation, rate limiting, `IRequestContext` from `HttpContext` | API |
+| OpenIddict server and validation setup, keys, client registration rules and seeding, session-bound token handlers, `OidcAuthorizationService` | Infrastructure `OpenIddict/` |
+| Cookie-or-bearer scheme, per-request session validation, rate limiting, CORS for protocol endpoints, `IRequestContext` | API |
+| Protocol endpoints and hosted pages (`AuthorizationController`, `AccountController`, Razor views) | API `Controllers/Oidc`, `Views/` |
 
 ## Authorization
 
-Every controller endpoint requires a signed-in user by default (`MapControllers().RequireAuthorization()`); anonymous
-endpoints opt out with `[AllowAnonymous]`. Roles are in the cookie but nothing checks them yet: role and
-permission-based policies, and the permission authorization handler, come in Phase 5.
+Every controller endpoint requires an authenticated caller by default (`MapControllers().RequireAuthorization()`);
+anonymous endpoints opt out with `[AllowAnonymous]`. The default scheme `CookieOrBearer` authenticates with the bearer
+token when an `Authorization: Bearer` header is present, otherwise with the session cookie. Roles are in the cookie
+and (with the `roles` scope) in tokens, but nothing checks them yet: role and permission-based policies, and the
+permission authorization handler, come in Phase 5.

@@ -6,8 +6,9 @@ using ReusableAuth.Infrastructure.Identity;
 namespace ReusableAuth.Infrastructure.Persistence.Context;
 
 /// <summary>
-/// Main EF Core context: ASP.NET Core Identity tables plus the platform's own tables. Phase 4 adds the OpenIddict entity sets.
-/// Entity configurations live in Persistence/Configurations and are picked up automatically.
+/// Main EF Core context: ASP.NET Core Identity tables, the OpenIddict tables (applications, authorizations, scopes,
+/// tokens; Guid keys) and the platform's own tables. Entity configurations live in Persistence/Configurations and are
+/// picked up automatically.
 /// </summary>
 public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
     : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>(options)
@@ -17,6 +18,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.UseOpenIddict<Guid>();
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ApplicationDbContext).Assembly);
     }
 }

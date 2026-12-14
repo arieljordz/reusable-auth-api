@@ -13,6 +13,9 @@ public sealed class RateLimitingOptions
     /// <summary>Endpoints that send email: resend-verification, forgot-password.</summary>
     public FixedWindowLimit AccountEmail { get; set; } = new() { PermitLimit = 5, Window = TimeSpan.FromMinutes(15) };
 
+    /// <summary>The OAuth token endpoint (code exchange, refresh, client credentials). Higher: called by apps, not typed by people.</summary>
+    public FixedWindowLimit Token { get; set; } = new() { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) };
+
     public sealed class FixedWindowLimit
     {
         [Range(1, 100_000)]

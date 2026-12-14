@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
+using OpenIddict.Validation.AspNetCore;
 using ReusableAuth.API.Authentication;
 using ReusableAuth.API.Services;
 using ReusableAuth.Application.Common.Interfaces;
@@ -13,12 +14,22 @@ public static class AuthenticationExtensions
     /// </summary>
     public const string SessionCookieName = "__Host-ReusableAuth.Session";
 
+    public const string AntiforgeryCookieName = "__Host-ReusableAuth.Antiforgery";
+
+    /// <summary>Default scheme: a bearer access token when the request has one, otherwise the session cookie.</summary>
+    public const string CookieOrBearerScheme = "CookieOrBearer";
+
     public static IServiceCollection AddApiAuthentication(this IServiceCollection services)
     {
         services.AddHttpContextAccessor();
         services.AddScoped<IRequestContext, RequestContext>();
 
-        services.AddAuthentication(IdentityConstants.ApplicationScheme)
+        services.AddAuthentication(CookieOrBearerScheme)
+            .AddPolicyScheme(CookieOrBearerScheme, "Session cookie or bearer token", options =>
+                options.ForwardDefaultSelector = context =>
+                    context.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                        ? OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme
+                        : IdentityConstants.ApplicationScheme)
             .AddIdentityCookies();
 
         services.AddScoped<SessionValidatingCookieEvents>();
@@ -27,12 +38,21 @@ public static class AuthenticationExtensions
             options.Cookie.Name = SessionCookieName;
             options.Cookie.HttpOnly = true;
             options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-            // Lax (not Strict) so the cookie is sent on the top-level redirect back to /connect/authorize in Phase 4.
+            // Lax (not Strict) so the cookie is sent when a client application navigates the browser to /connect/authorize.
             options.Cookie.SameSite = SameSiteMode.Lax;
             options.Cookie.Path = "/";
             // Each sign-in sets its own expiry from the session; the cookie is never extended.
             options.SlidingExpiration = false;
             options.EventsType = typeof(SessionValidatingCookieEvents);
+        });
+
+        // Protects the HTML forms (login, consent, logout).
+        services.AddAntiforgery(options =>
+        {
+            options.Cookie.Name = AntiforgeryCookieName;
+            options.Cookie.HttpOnly = true;
+            options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+            options.Cookie.SameSite = SameSiteMode.Strict;
         });
 
         // Secure by default: Program.cs applies RequireAuthorization() to every controller endpoint, so each one needs a

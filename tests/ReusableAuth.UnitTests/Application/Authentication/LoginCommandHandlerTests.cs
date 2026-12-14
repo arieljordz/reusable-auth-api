@@ -132,6 +132,7 @@ public sealed class LoginCommandHandlerTests
         }
 
         public Task<UserSession?> GetAsync(Guid sessionId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> IsActiveAsync(Guid sessionId, Guid userId, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<UserSession>> ListActiveAsync(Guid userId, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<int> RevokeAllAsync(Guid userId, SessionRevocationReason reason, DateTimeOffset nowUtc, Guid? exceptSessionId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task SaveChangesAsync(CancellationToken cancellationToken) => Task.CompletedTask;

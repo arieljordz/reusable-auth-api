@@ -35,12 +35,23 @@ public sealed class ApiFoundationTests(ReusableAuthApiFactory factory)
     [Fact]
     public async Task SwaggerDocument_IsNotServedInProduction()
     {
-        using var productionFactory = factory.WithWebHostBuilder(builder => builder.UseEnvironment("Production"));
+        using var productionFactory = factory.AsProduction();
         using var client = productionFactory.CreateClient();
 
         var response = await client.GetAsync("/swagger/v1/swagger.json", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public void Production_RefusesToStartWithGeneratedSigningKeys()
+    {
+        // The shared factory configures in-memory ("Ephemeral") keys, which only Development accepts.
+        using var productionFactory = factory.WithWebHostBuilder(builder => builder.UseEnvironment("Production"));
+
+        var exception = Assert.ThrowsAny<Exception>(() => productionFactory.CreateClient());
+
+        Assert.Contains("KeySource", exception.ToString());
     }
 
     [Fact]

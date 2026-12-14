@@ -1,20 +1,21 @@
-# Database
+﻿# Database
 
 SQL Server through Entity Framework Core 10. `ApplicationDbContext`
 (`src/ReusableAuth.Infrastructure/Persistence/Context`) derives from
 `IdentityDbContext<ApplicationUser, ApplicationRole, Guid>`. Entity configurations live in `Persistence/Configurations`
 and are applied automatically; migrations live in `Persistence/Migrations`.
 
-**Current schema:** ASP.NET Core Identity tables (migration `InitialIdentity`) and `UserSessions`
-(migration `AddUserSessions`). Later phases add the OpenIddict tables (Phase 4), `Permissions` / `RolePermissions` /
-`UserPermissions` (Phase 5) and `AuditLogs` (Phase 7).
+**Current schema:** ASP.NET Core Identity tables (migration `InitialIdentity`), `UserSessions`
+(migration `AddUserSessions`) and the OpenIddict tables (migration `AddOpenIddict`, Guid keys, mapped by
+`modelBuilder.UseOpenIddict<Guid>()`). Later phases add `Permissions` / `RolePermissions` / `UserPermissions`
+(Phase 5) and `AuditLogs` (Phase 7).
 
 ## Conventions
 
 - Primary keys are `uniqueidentifier` (`Guid`).
 - Timestamps are UTC `datetimeoffset` columns named `...AtUtc`. `CreatedAtUtc` and `UpdatedAtUtc` are set by
   `AuditableEntityInterceptor` for every `IAuditableEntity`; application code never sets them.
-- Enums are stored as strings (`AccountStatus` → `Active`, `Disabled`) so values stay readable and reordering is safe.
+- Enums are stored as strings (`AccountStatus` â†’ `Active`, `Disabled`) so values stay readable and reordering is safe.
 - Delete behavior is explicit. The Identity child tables cascade from their user or role (see below).
 - Unique constraints are enforced in the database, not only in validators.
 - Collection endpoints are paginated.
@@ -32,6 +33,49 @@ erDiagram
     AspNetUsers ||--o{ AspNetUserTokens : "has"
     AspNetRoles ||--o{ AspNetRoleClaims : "has"
     AspNetUsers ||--o{ UserSessions : "signs in with"
+    OpenIddictApplications ||--o{ OpenIddictAuthorizations : "granted"
+    OpenIddictApplications ||--o{ OpenIddictTokens : "issued to"
+    OpenIddictAuthorizations ||--o{ OpenIddictTokens : "contains"
+
+    OpenIddictApplications {
+        uniqueidentifier Id PK
+        nvarchar100 ClientId UK
+        nvarchar ClientSecret "hashed"
+        nvarchar50 ClientType
+        nvarchar50 ConsentType
+        nvarchar DisplayName
+        nvarchar Permissions "JSON"
+        nvarchar RedirectUris "JSON"
+        nvarchar PostLogoutRedirectUris "JSON"
+        nvarchar Requirements "JSON"
+    }
+    OpenIddictAuthorizations {
+        uniqueidentifier Id PK
+        uniqueidentifier ApplicationId FK
+        nvarchar400 Subject "user id"
+        nvarchar50 Status
+        nvarchar50 Type "permanent or ad-hoc"
+        nvarchar Scopes "JSON"
+        datetime2 CreationDate
+    }
+    OpenIddictScopes {
+        uniqueidentifier Id PK
+        nvarchar200 Name UK
+        nvarchar DisplayName
+        nvarchar Resources "JSON"
+    }
+    OpenIddictTokens {
+        uniqueidentifier Id PK
+        uniqueidentifier ApplicationId FK
+        uniqueidentifier AuthorizationId FK
+        nvarchar400 Subject
+        nvarchar150 Type
+        nvarchar50 Status
+        datetime2 CreationDate
+        datetime2 ExpirationDate
+        datetime2 RedemptionDate
+        nvarchar100 ReferenceId UK
+    }
 
     UserSessions {
         uniqueidentifier Id PK
@@ -113,12 +157,16 @@ erDiagram
 |---|---|---|
 | `AspNetUsers` | User accounts | Custom columns: `FirstName`, `LastName`, `Status`, `LastLoginAtUtc`, `CreatedAtUtc`, `UpdatedAtUtc`. Passwords are stored only as Identity hashes (PBKDF2). |
 | `AspNetRoles` | Roles | Custom columns: `Description`, `IsSystemRole`, `CreatedAtUtc`, `UpdatedAtUtc`. |
-| `AspNetUserRoles` | User ↔ role assignments | Composite PK `(UserId, RoleId)`. |
+| `AspNetUserRoles` | User â†” role assignments | Composite PK `(UserId, RoleId)`. |
 | `AspNetUserClaims` | Per-user claims | |
 | `AspNetRoleClaims` | Per-role claims | |
 | `AspNetUserLogins` | External login links | Reserved for future external providers. |
 | `AspNetUserTokens` | Identity-managed tokens | Used by Identity token providers (Phase 3). |
-| `UserSessions` | Identity provider sign-in sessions | One row per login. The cookie carries the id (`sid`); every request checks the row is not revoked or expired. `RevocationReason`: `Logout`, `RevokedByUser`, `PasswordChanged`, `PasswordReset`, `AccountDisabled`, `RevokedByAdministrator`. `ClientId` is filled from Phase 4. Expired and revoked rows are kept for now (cleanup job planned with audit logging, Phase 7). |
+| `UserSessions` | Identity provider sign-in sessions | One row per login. The cookie carries the id (`sid`); every request checks the row is not revoked or expired. `RevocationReason`: `Logout`, `RevokedByUser`, `PasswordChanged`, `PasswordReset`, `AccountDisabled`, `RevokedByAdministrator`. `ClientId` is reserved and not filled yet: sessions belong to the identity provider, and tokens link to them through the `sid` claim. Expired and revoked rows are kept for now (cleanup job planned with audit logging, Phase 7). |
+| `OpenIddictApplications` | Registered client applications | Managed by OpenIddict. Secrets are stored hashed; redirect URIs, permissions and requirements as JSON. Configured clients are created or updated at startup (`Database:SeedOnStartup`). |
+| `OpenIddictAuthorizations` | Grants of scopes from a user to a client | `Permanent` rows record consent; `AdHoc` rows group the tokens of one sign-in so reuse detection can revoke them together. |
+| `OpenIddictScopes` | Scopes with extra metadata | Seeded: `reusableauth.api`, whose resource `reusableauth-api` becomes the access token audience. Standard OIDC scopes need no row. |
+| `OpenIddictTokens` | Issued codes, access and refresh tokens | One row per token (status `valid`, `redeemed`, `revoked`, ...) so revocation and reuse detection work. Access, ID and refresh token rows hold metadata only; authorization code rows also hold the (encrypted, 5-minute) code itself. |
 | `__EFMigrationsHistory` | Applied migrations | Managed by EF Core. |
 
 ## Relationships and delete behavior
@@ -132,6 +180,9 @@ erDiagram
 | `AspNetUserTokens.UserId` | `AspNetUsers` | Cascade |
 | `AspNetRoleClaims.RoleId` | `AspNetRoles` | Cascade |
 | `UserSessions.UserId` | `AspNetUsers` | Cascade |
+| `OpenIddictAuthorizations.ApplicationId` | `OpenIddictApplications` | No action (OpenIddict deletes dependants itself) |
+| `OpenIddictTokens.ApplicationId` | `OpenIddictApplications` | No action (as above) |
+| `OpenIddictTokens.AuthorizationId` | `OpenIddictAuthorizations` | No action (as above) |
 
 ## Indexes
 
@@ -145,6 +196,12 @@ erDiagram
 | `IX_AspNetUserLogins_UserId` | `AspNetUserLogins` | `UserId` | no | |
 | `IX_AspNetRoleClaims_RoleId` | `AspNetRoleClaims` | `RoleId` | no | |
 | `IX_UserSessions_UserId_Active` | `UserSessions` | `UserId`, `RevokedAtUtc`, `ExpiresAtUtc` | no | |
+| `IX_OpenIddictApplications_ClientId` | `OpenIddictApplications` | `ClientId` | yes | `IS NOT NULL` |
+| `IX_OpenIddictAuthorizations_ApplicationId_Status_Subject_Type` | `OpenIddictAuthorizations` | `ApplicationId`, `Status`, `Subject`, `Type` | no | |
+| `IX_OpenIddictScopes_Name` | `OpenIddictScopes` | `Name` | yes | `IS NOT NULL` |
+| `IX_OpenIddictTokens_ApplicationId_Status_Subject_Type` | `OpenIddictTokens` | `ApplicationId`, `Status`, `Subject`, `Type` | no | |
+| `IX_OpenIddictTokens_AuthorizationId` | `OpenIddictTokens` | `AuthorizationId` | no | |
+| `IX_OpenIddictTokens_ReferenceId` | `OpenIddictTokens` | `ReferenceId` | yes | `IS NOT NULL` |
 
 ## Seed data
 

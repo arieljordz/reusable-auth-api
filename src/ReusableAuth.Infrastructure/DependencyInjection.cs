@@ -8,6 +8,7 @@ using ReusableAuth.Application.Common.Interfaces;
 using ReusableAuth.Application.Common.Options;
 using ReusableAuth.Infrastructure.Email;
 using ReusableAuth.Infrastructure.Identity;
+using ReusableAuth.Infrastructure.OpenIddict;
 using ReusableAuth.Infrastructure.Persistence;
 using ReusableAuth.Infrastructure.Persistence.Context;
 using ReusableAuth.Infrastructure.Persistence.Interceptors;
@@ -26,6 +27,7 @@ public static class DependencyInjection
         services.AddAccountServices();
         services.AddEmail();
         services.AddIdentityServices();
+        services.AddOpenIddictServices();
 
         return services;
     }

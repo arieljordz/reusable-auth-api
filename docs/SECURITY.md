@@ -1,7 +1,7 @@
 # Security
 
-**Status:** Phase 1 sets up the secure defaults below. Password, token, OAuth/OIDC and client security are
-documented as they are built (Phases 2 to 7).
+**Status:** covers Phases 1 to 4 (foundation, passwords, account flows and sessions, OAuth 2.0 / OpenID Connect).
+Client management, audit logging and deployment hardening are documented as they are built (Phases 6 to 8).
 
 ## In place
 
@@ -50,7 +50,7 @@ them weaker than the security floor: 8 characters with all four character classe
 
 - Signing in creates a `UserSessions` row and the cookie `__Host-ReusableAuth.Session`: HttpOnly, Secure, SameSite=Lax,
   Path=/, `__Host-` prefix (no Domain, so subdomains cannot read or overwrite it). Lax rather than Strict so the
-  cookie is sent on the top-level redirect back to `/connect/authorize` in Phase 4.
+  cookie is sent when a client application navigates the browser to `/connect/authorize`.
 - Lifetime is absolute: 12 hours, or 14 days with "remember me". The cookie is never extended.
 - **Every request validates the cookie against its session row**, so logout, revocation, password change (other
   sessions) and password reset (all sessions) take effect immediately. A copied cookie stops working after logout
@@ -58,15 +58,99 @@ them weaker than the security floor: 8 characters with all four character classe
 - Users can list and revoke their own sessions. Another user's session id gets the same 404 as a missing one.
 - Cookie authentication answers 401/403 instead of redirecting.
 - **CSRF:** the cookie is explicitly SameSite=Lax, so browsers do not send it on cross-site POST or DELETE requests;
-  every state-changing endpoint uses one of those methods. Endpoints with a body also only accept `application/json`,
-  which cross-site HTML forms cannot send. No CORS origins are allowed yet. Antiforgery tokens for the hosted login
-  page and the CORS allowlist are part of Phases 4 and 7.
+  every state-changing endpoint uses one of those methods. JSON endpoints with a body also only accept
+  `application/json`, which cross-site HTML forms cannot send. The HTML forms (login, consent, logout) carry
+  antiforgery tokens (cookie `__Host-ReusableAuth.Antiforgery`, SameSite=Strict); requests without them get 400.
+- **Hosted pages** (login, consent, logout confirmation) send `X-Frame-Options: DENY`, a CSP with
+  `frame-ancestors 'none'` (no clickjacking), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+  The login page only follows local return URLs, so it cannot be used as an open redirect.
+
+## OAuth 2.0 / OpenID Connect
+
+OpenIddict 7 is the authorization server. Only these flows are enabled:
+
+| Flow | For | Notes |
+|---|---|---|
+| Authorization Code + PKCE | SPAs, mobile, server-rendered apps | PKCE is required for every client, `S256` only (`plain` is disabled). |
+| Refresh Token | Clients with the `offline_access` scope | Rotated on every use; see reuse detection below. |
+| Client Credentials | Confidential server-to-server clients | No user, no refresh token, no ID token. |
+
+Implicit, hybrid and the password (ROPC) grant are not enabled, and integration tests check that they are refused.
+`POST /api/v1/auth/login` never returns tokens.
+
+**Clients and redirects**
+
+- Redirect and post-logout URIs must match exactly; OpenIddict compares them as registered. Registration accepts only
+  HTTPS URIs, HTTP on loopback (native apps, RFC 8252), or private-use schemes in reverse-domain form
+  (`com.example.app:/callback`). Wildcards, fragments and embedded credentials are rejected at startup.
+- An unknown client or unregistered redirect URI gets a 400 page and is **never redirected to**. Other errors found
+  before the redirect URI is verified (missing PKCE, disallowed scope) are also answered with 400 instead of a redirect.
+- Public clients cannot have a secret or use client credentials. Confidential secrets must be at least 32 characters,
+  come from secrets or environment variables (`OpenIddict__Clients__<id>__ClientSecret`), and are stored hashed by
+  OpenIddict.
+- Each client is limited to the endpoints, grant types and scopes it is registered for; a code or refresh token issued
+  to one client cannot be redeemed by another.
+- **Consent:** `Explicit` clients show a consent page once per scope set (remembered as a permanent authorization,
+  asked again with `prompt=consent`); `Implicit` skips it (first-party apps only); `External` only admits users an
+  administrator has authorized. `prompt=none` returns `login_required` / `consent_required` instead of showing a page.
+  `prompt=login` and `max_age` force a fresh sign-in.
+
+**Tokens**
+
+| Token | Lifetime (default) | Format |
+|---|---|---|
+| Authorization code | 5 minutes, single use | Encrypted, readable only by the server |
+| Access token | 15 minutes | Signed JWT (RS256), not encrypted, so any resource server can validate it from the JWKS |
+| ID token | 15 minutes | Signed JWT (RS256) |
+| Refresh token | 14 days at most, and never beyond the sign-in session | Encrypted, rotated on use |
+
+- **Refresh token rotation and reuse detection:** every refresh returns a new refresh token and marks the old one used.
+  Presenting a used refresh token again (or a used authorization code) is treated as theft: OpenIddict revokes every
+  token of that sign-in's authorization, including the legitimate holder's newest ones. The reuse leeway is 0 by
+  default (`OpenIddict:Server:RefreshTokenReuseLeeway`, at most 1 minute, for clients that refresh concurrently).
+- **Tokens are bound to the sign-in session.** User tokens carry the session id (`sid`). Once the session is logged out,
+  revoked, expired or ended by a password change or reset, its authorization codes and refresh tokens are refused at
+  `/connect/token`, and its access tokens are refused by the management API, userinfo and introspection, immediately.
+  External resource servers that validate JWTs locally accept an access token until it expires (15 minutes); those
+  that need immediate revocation should use introspection.
+- `/connect/revoke` revokes access and refresh tokens; the management API checks the token's database entry on every
+  request, so a revoked access token stops working at once.
+- Claims follow least privilege: `sub` and `sid` always; name, email and roles only when the `profile`, `email` or
+  `roles` scope was granted. Roles are platform-wide, so a client only receives them with the `roles` scope.
+- On refresh, claims are rebuilt from the current account, so role or profile changes apply within one access token
+  lifetime. A disabled or unverified account cannot refresh.
+- The management API only accepts access tokens whose audience is `reusableauth-api` (scope `reusableauth.api`), and
+  validates issuer, signature (RS256 only), lifetime and audience. Client credentials tokens identify a client, not a
+  user, so user endpoints such as `/api/v1/users/me` answer 401 to them.
+- Introspection is limited to confidential clients, which only learn about tokens they presented or are the audience
+  of; anything else is reported as `active: false`.
+
+**Signing and encryption keys**
+
+- `OpenIddict:Server:KeySource` is `Certificates` outside Development, and the API refuses to start otherwise.
+  Development generates self-signed RSA certificates once into `App_Data/keys` (gitignored); tests use in-memory keys.
+- Configure `SigningCertificates` and `EncryptionCertificates` with PFX files (`Path`, `Password` from secrets) or
+  certificate store thumbprints. Each needs an RSA private key and must currently be valid.
+- **Rotation:** add the new signing certificate next to the old one. All listed certificates are published in
+  `/.well-known/jwks`, so tokens signed with any of them validate; OpenIddict chooses which valid certificate signs new
+  tokens. Remove the old certificate only after the longest token lifetime has passed (and before it expires).
+  Rotate encryption certificates the same way, keeping the old one until existing refresh tokens have expired.
+- Set `OpenIddict:Server:Issuer` to the public HTTPS URL in production. Without it the issuer is taken from each
+  request's host, which is wrong behind a proxy or with several host names.
+- The server only accepts HTTPS. Behind a TLS-terminating proxy, forwarded headers must be configured (Phase 8).
+
+**CORS**
+
+Browser apps on other origins may only call the protocol endpoints (`/connect/*`, `/.well-known/*`), and only from
+origins listed in `Cors:AllowedOrigins`: exact HTTPS origins (HTTP for localhost), no wildcards, no credentials. The
+management API sends no CORS headers.
 
 ## Rate limiting
 
-Per-IP fixed windows (`RateLimiting` section): 10 requests/minute for register, login, verify-email, reset-password and
-change-password; 5 per 15 minutes for the email-sending endpoints. Rejections return 429 with `Retry-After` and the
-standard envelope. Behind a reverse proxy, configure forwarded headers (Phase 8) so limits apply to the real client IP.
+Per-IP fixed windows (`RateLimiting` section): 10 requests/minute for register, login (JSON and hosted page),
+verify-email, reset-password and change-password; 5 per 15 minutes for the email-sending endpoints; 60 per minute for
+`/connect/token`. Rejections return 429 with `Retry-After` and the standard envelope. Behind a reverse proxy, configure
+forwarded headers (Phase 8) so limits apply to the real client IP.
 
 ## Email delivery
 
@@ -81,10 +165,16 @@ are currently stored in the default per-machine location. **Before running more 
 keys must be persisted to shared, protected storage** (Phase 7/8); otherwise sessions and emailed links break when a
 request hits another instance or after a redeploy.
 
+## Known gaps
+
+- The hosted login page has no registration or forgot-password links yet; those flows exist only as JSON endpoints.
+- Logout always asks for confirmation, even with a valid `id_token_hint`.
+- No back-channel or front-channel logout notifications to client applications.
+- Client management through the API (Phase 6); for now clients come from configuration.
+- Audit logging and key storage for multiple instances (Phase 7); forwarded headers and deployment (Phase 8).
+
 ## To be documented
 
-- Token management and signing keys (Phases 4 and 7)
-- OAuth 2.0 / OpenID Connect configuration (Phase 4)
-- Client security (Phase 6)
-- Rate limiting, CORS, cookies, audit logging (Phase 7)
+- Client management security (Phase 6)
+- Audit logging and security monitoring (Phase 7)
 - Deployment security (Phase 8)

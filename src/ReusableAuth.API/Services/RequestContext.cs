@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using OpenIddict.Abstractions;
 using ReusableAuth.Application.Common.Exceptions;
 using ReusableAuth.Application.Common.Interfaces;
 using ReusableAuth.Domain.Constants;
@@ -9,7 +10,9 @@ internal sealed class RequestContext(IHttpContextAccessor httpContextAccessor) :
 {
     private HttpContext? HttpContext => httpContextAccessor.HttpContext;
 
-    public Guid? UserId => ParseGuid(ClaimTypes.NameIdentifier);
+    // Cookie sign-ins use the Identity claim type; bearer access tokens use the OpenID Connect "sub" claim. A client
+    // credentials token's subject is a client id, not a GUID, so it has no user id.
+    public Guid? UserId => ParseGuid(ClaimTypes.NameIdentifier) ?? ParseGuid(OpenIddictConstants.Claims.Subject);
 
     public Guid? SessionId => ParseGuid(AuthClaimTypes.SessionId);
 

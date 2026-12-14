@@ -23,6 +23,12 @@ public sealed class DatabaseOptions
     /// <summary>Apply pending migrations at startup. Keep off in production; migrate as a deployment step instead.</summary>
     public bool ApplyMigrationsOnStartup { get; set; }
 
+    /// <summary>
+    /// Create or update the OpenID Connect scopes and the clients listed under "OpenIddict:Clients" at startup.
+    /// Needs the schema to be migrated already.
+    /// </summary>
+    public bool SeedOnStartup { get; set; } = true;
+
     /// <summary>Logs parameter values. Development only: it can write personal data to the logs.</summary>
     public bool EnableSensitiveDataLogging { get; set; }
 }

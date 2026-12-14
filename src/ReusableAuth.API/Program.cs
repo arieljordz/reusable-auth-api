@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.WebUtilities;
+using ReusableAuth.API.Configuration;
 using ReusableAuth.API.Extensions;
 using ReusableAuth.Application;
 using ReusableAuth.Application.Common.Models;
@@ -24,6 +25,7 @@ await app.Services.InitializeDatabaseAsync();
 app.UseExceptionHandler();
 
 // Empty 4xx/5xx responses (unknown route, 401/403 from authorization) get the standard envelope too.
+// OpenIddict writes its own protocol error bodies, so they are left alone.
 app.UseStatusCodePages(async context =>
 {
     var response = context.HttpContext.Response;
@@ -45,8 +47,14 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
+// Browser apps on other origins may call the token, userinfo, revocation and discovery endpoints; nothing else.
+app.UseWhen(
+    context => context.Request.Path.StartsWithSegments("/connect") || context.Request.Path.StartsWithSegments("/.well-known"),
+    branch => branch.UseCors(ProtocolCorsOptions.PolicyName));
+
 app.UseRateLimiter();
 
+// OpenIddict handles the protocol endpoints inside UseAuthentication and passes the ones it delegates to the controllers.
 app.UseAuthentication();
 app.UseAuthorization();
 

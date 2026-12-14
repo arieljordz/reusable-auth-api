@@ -11,6 +11,7 @@ public static class RateLimitPolicies
 {
     public const string Authentication = "authentication";
     public const string AccountEmail = "account-email";
+    public const string Token = "token";
 }
 
 public static class RateLimitingExtensions
@@ -42,6 +43,8 @@ public static class RateLimitingExtensions
                 PerIp(httpContext, RateLimitPolicies.Authentication, limits => limits.Authentication));
             options.AddPolicy(RateLimitPolicies.AccountEmail, httpContext =>
                 PerIp(httpContext, RateLimitPolicies.AccountEmail, limits => limits.AccountEmail));
+            options.AddPolicy(RateLimitPolicies.Token, httpContext =>
+                PerIp(httpContext, RateLimitPolicies.Token, limits => limits.Token));
         });
 
         return services;
