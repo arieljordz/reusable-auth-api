@@ -27,11 +27,23 @@ public static class PlatformPermissions
     /// <summary>Grant permissions to roles and users, and revoke them.</summary>
     public const string PermissionsAssign = "Permissions.Assign";
 
+    /// <summary>View client applications and their configuration (never their secrets).</summary>
+    public const string ClientsView = "Clients.View";
+
+    /// <summary>Register client applications. An administrator power: a client decides where users are sent after sign-in.</summary>
+    public const string ClientsCreate = "Clients.Create";
+
+    /// <summary>Change client configuration and status, and rotate client secrets.</summary>
+    public const string ClientsUpdate = "Clients.Update";
+
+    public const string ClientsDelete = "Clients.Delete";
+
     public static IReadOnlyList<string> All { get; } =
     [
         UsersView,
         RolesView, RolesCreate, RolesUpdate, RolesDelete, RolesAssign,
         PermissionsView, PermissionsCreate, PermissionsUpdate, PermissionsAssign,
+        ClientsView, ClientsCreate, ClientsUpdate, ClientsDelete,
     ];
 
     private static readonly FrozenSet<string> Defined = All.ToFrozenSet(StringComparer.Ordinal);

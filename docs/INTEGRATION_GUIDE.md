@@ -16,7 +16,22 @@ Never use a client secret in browser or mobile code.
 
 ## Register the client
 
-Clients are registered in configuration for now (the client management API comes in Phase 6):
+Register it through the client management API (`POST /api/v1/clients`, needs `Clients.Create`; see
+[API_DOCUMENTATION.md](API_DOCUMENTATION.md#client-applications)):
+
+```json
+{ "clientId": "ecommerce-app", "clientType": "Public", "displayName": "E-commerce", "consentType": "Implicit",
+  "grantTypes": [ "AuthorizationCode", "RefreshToken" ],
+  "redirectUris": [ "https://shop.example.com/callback" ],
+  "postLogoutRedirectUris": [ "https://shop.example.com/" ],
+  "scopes": [ "openid", "profile", "email", "offline_access", "permissions" ] }
+```
+
+For a confidential client (a server-side app or a service), the response contains the generated client secret, once:
+store it in your secret manager straight away. Rotate it with `POST /api/v1/clients/{clientId}/secret`.
+
+Or declare it in configuration, which suits first-party clients that ship with the identity provider. Configured
+clients are re-applied at every startup and are read-only through the API:
 
 ```json
 "OpenIddict": {
@@ -31,12 +46,12 @@ Clients are registered in configuration for now (the client management API comes
       "Scopes": [ "openid", "profile", "email", "offline_access", "permissions" ]
     }
   }
-},
-"Cors": { "AllowedOrigins": [ "https://shop.example.com" ] }
+}
 ```
 
-Redirect URIs must match exactly. Add the SPA's origin to `Cors:AllowedOrigins` so the browser can call
-`/connect/token`. `ConsentType` is `Implicit` for your own first-party apps, `Explicit` to show a consent page.
+Redirect URIs must match exactly. The web origins of a public client's redirect URIs (here
+`https://shop.example.com`) may call `/connect/token`, `/connect/userinfo` and `/connect/revocation` from the browser;
+`Cors:AllowedOrigins` is only needed for other origins. `ConsentType` is `Implicit` for your own first-party apps, `Explicit` to show a consent page.
 
 ## Client settings
 
@@ -60,7 +75,8 @@ Access tokens are RS256-signed JWTs. Validate them with your framework's JWT bea
 
 - Issuer: the identity provider URL; signing keys from its discovery document (they rotate, so do not pin them).
 - Audience: the API resource the token was issued for. Today the only registered resource is `reusableauth-api`;
-  scopes and audiences for your own APIs come with client management (Phase 6).
+  registering scopes and audiences for your own APIs is not implemented yet, so validate the issuer, signature,
+  lifetime and `client_id` (the application the token was issued to).
 - Algorithm: RS256 only. Check expiry, and allow little clock skew.
 
 An access token stays valid until it expires (15 minutes by default) even if the user logs out. APIs that need

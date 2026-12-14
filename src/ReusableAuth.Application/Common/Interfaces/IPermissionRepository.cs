@@ -40,4 +40,10 @@ public interface IPermissionRepository
 public interface IClientDirectory
 {
     Task<bool> ExistsAsync(string clientId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Origins (scheme://host[:port]) of the redirect URIs of active public clients: the browser apps that call the
+    /// token, userinfo and revocation endpoints from their own origin. Cached briefly.
+    /// </summary>
+    Task<IReadOnlySet<string>> GetBrowserOriginsAsync(CancellationToken cancellationToken);
 }

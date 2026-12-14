@@ -438,6 +438,34 @@ namespace ReusableAuth.Infrastructure.Persistence.Migrations
                             CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Description = "Grant permissions to roles and users, and revoke them.",
                             Name = "Permissions.Assign"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000b"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "View client applications and their configuration.",
+                            Name = "Clients.View"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000c"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Register client applications.",
+                            Name = "Clients.Create"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000d"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Change client applications, their status and secrets.",
+                            Name = "Clients.Update"
+                        },
+                        new
+                        {
+                            Id = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000e"),
+                            CreatedAtUtc = new DateTimeOffset(new DateTime(2026, 12, 14, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Delete client applications with their tokens and permissions.",
+                            Name = "Clients.Delete"
                         });
                 });
 
@@ -505,6 +533,26 @@ namespace ReusableAuth.Infrastructure.Persistence.Migrations
                         {
                             RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
                             PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000a")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000b")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000c")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000d")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0002"),
+                            PermissionId = new Guid("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000e")
                         });
                 });
 

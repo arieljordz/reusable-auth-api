@@ -67,6 +67,9 @@ public static class OpenIddictServiceCollectionExtensions
                     .EnableEndSessionEndpointPassthrough();
 
                 options.AddEventHandler(RejectEndedSessionServerTokens.Descriptor);
+                options.AddEventHandler(RejectDisabledClients<OpenIddictServerEvents.ValidateAuthorizationRequestContext>.Descriptor);
+                options.AddEventHandler(RejectDisabledClients<OpenIddictServerEvents.ValidateTokenRequestContext>.Descriptor);
+                options.AddEventHandler(RejectDisabledClients<OpenIddictServerEvents.ValidateIntrospectionRequestContext>.Descriptor);
             })
             .AddValidation(options =>
             {

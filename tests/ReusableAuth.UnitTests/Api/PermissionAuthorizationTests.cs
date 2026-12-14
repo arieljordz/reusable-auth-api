@@ -108,6 +108,7 @@ public sealed class PermissionAuthorizationTests
     [Theory]
     [InlineData(typeof(RolesController))]
     [InlineData(typeof(PermissionsController))]
+    [InlineData(typeof(ClientsController))]
     public void EveryManagementAction_RequiresAPermission(Type controller)
     {
         var actions = controller.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)

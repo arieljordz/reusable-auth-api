@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using ReusableAuth.API.Configuration;
@@ -55,14 +56,9 @@ public static class ServiceCollectionExtensions
                 "without paths, trailing slashes or wildcards.")
             .ValidateOnStart();
 
+        // The protocol policy combines configured origins with those of registered browser clients (ProtocolCorsPolicyProvider).
         services.AddCors();
-        services.AddOptions<CorsOptions>()
-            .Configure<IOptions<ProtocolCorsOptions>>((cors, protocol) =>
-                cors.AddPolicy(ProtocolCorsOptions.PolicyName, policy => policy
-                    .WithOrigins([.. protocol.Value.AllowedOrigins])
-                    .WithMethods(HttpMethods.Get, HttpMethods.Post)
-                    .WithHeaders(HeaderNames.Authorization, HeaderNames.ContentType)
-                    .SetPreflightMaxAge(TimeSpan.FromMinutes(10))));
+        services.Replace(ServiceDescriptor.Singleton<ICorsPolicyProvider, ProtocolCorsPolicyProvider>());
 
         return services;
     }

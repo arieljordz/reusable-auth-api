@@ -205,3 +205,32 @@ Handler ──► AdministrationGuard: may the caller do this to *this* role / u
 | `IPermissionService`, `IRoleService`, `IPermissionRepository`, `IClientDirectory` | Application `Common/Interfaces` |
 | `PermissionService` (effective permissions), `RoleService` (Identity `RoleManager`), `PermissionRepository`, seeding | Infrastructure |
 | `PermissionPolicyProvider`, `PermissionAuthorizationHandler`, controllers | API `Authorization/`, `Controllers/` |
+
+## Client applications
+
+OpenIddict's application store is the only registry of clients; there is no parallel clients table. Clients come from
+two places, kept apart by a `managed_by` marker in the application's `Properties`:
+
+- **Configuration** (`OpenIddict:Clients`): created or updated at every startup by `OpenIddictSeeder`, read-only
+  through the API. A client removed from configuration is kept (with its users' consents and permissions) and handed
+  over to the API.
+- **The client management API** (`/api/v1/clients`): `Features/Clients` (Application) validates the request shape,
+  then asks `IClientService` to check it against the same `OidcClientRules` used for configuration, so both paths
+  enforce identical rules. `ClientService` (Infrastructure) goes through `IOpenIddictApplicationManager` for every
+  change, which hashes secrets and keeps OpenIddict's cache current.
+
+```text
+POST /api/v1/clients ─► CreateClientCommand ─► validator (shape) ─► IClientService.Validate (OidcClientRules, per field)
+                                                                  ─► ClientService.CreateAsync ─► OpenIddict manager
+/connect/authorize, /connect/token, /connect/introspect
+    ─► OpenIddict validation ─► RejectDisabledClients (status in Properties) ─► reject or continue
+Browser preflight to /connect/* ─► ProtocolCorsPolicyProvider: Cors:AllowedOrigins ∪ origins of active public clients
+```
+
+| Concern | Layer |
+|---|---|
+| `ClientType`, `ClientConsentType`, `ClientGrantType`, `ClientStatus`, `ClientManagedBy` | Domain `Enums` |
+| Client use cases, validators, "configuration-managed clients are read-only" | Application `Features/Clients` |
+| `IClientService`, `IClientDirectory` | Application `Common/Interfaces` |
+| `ClientService`, `ClientProperties`, `ClientDirectory` (origins cache), `RejectDisabledClients`, `OidcClientRules` | Infrastructure `OpenIddict/` |
+| `ClientsController`, `ProtocolCorsPolicyProvider` | API |

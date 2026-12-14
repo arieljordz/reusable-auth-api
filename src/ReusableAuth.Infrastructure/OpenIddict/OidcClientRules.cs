@@ -1,3 +1,4 @@
+using ReusableAuth.Domain.Enums;
 using System.Collections.Frozen;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
@@ -5,6 +6,9 @@ using OpenIddict.Abstractions;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace ReusableAuth.Infrastructure.OpenIddict;
+
+/// <summary>A problem with a client registration and the request field (camelCase) it concerns.</summary>
+public readonly record struct ClientRuleViolation(string Field, string Message);
 
 /// <summary>Fails startup with every problem in the configured clients.</summary>
 internal sealed class OidcClientRegistrationValidator : IValidateOptions<OidcClientRegistrationOptions>
@@ -39,83 +43,110 @@ public static partial class OidcClientRules
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{2,99}$", RegexOptions.CultureInvariant)]
     private static partial Regex ClientIdPattern();
 
-    public static IReadOnlyList<string> Validate(string clientId, OidcClientDefinition client)
+    /// <summary>Startup form: one message per problem, naming the client.</summary>
+    public static IReadOnlyList<string> Validate(string clientId, OidcClientDefinition client) =>
+        Check(clientId, client).Select(violation => $"Client '{clientId}': {violation.Message}").ToList();
+
+    /// <summary>Every problem with a registration, with the request field it concerns (camelCase).</summary>
+    public static IReadOnlyList<ClientRuleViolation> Check(string clientId, OidcClientDefinition client)
     {
-        var errors = new List<string>();
-        void Error(string message) => errors.Add($"Client '{clientId}': {message}");
+        var errors = new List<ClientRuleViolation>();
+        void Error(string field, string message) => errors.Add(new ClientRuleViolation(field, message));
 
         if (!ClientIdPattern().IsMatch(clientId))
         {
-            Error("the client id must be 3-100 lowercase letters, digits, '.', '_' or '-'.");
+            Error(Fields.ClientId, "The client id must be 3-100 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit.");
         }
 
         var grants = client.GrantTypes.ToHashSet();
-        var usesCode = grants.Contains(OidcGrantType.AuthorizationCode);
+        var usesCode = grants.Contains(ClientGrantType.AuthorizationCode);
 
         if (grants.Count == 0)
         {
-            Error("at least one grant type is required.");
+            Error(Fields.GrantTypes, "At least one grant type is required.");
         }
 
-        if (client.ClientType == OidcClientType.Public)
+        if (client.ClientType == ClientType.Public)
         {
             if (!string.IsNullOrEmpty(client.ClientSecret))
             {
-                Error("public clients must not have a client secret.");
+                Error(Fields.ClientSecret, "Public clients must not have a client secret.");
             }
 
-            if (grants.Contains(OidcGrantType.ClientCredentials))
+            if (grants.Contains(ClientGrantType.ClientCredentials))
             {
-                Error("public clients cannot use the client credentials grant.");
+                Error(Fields.GrantTypes, "Public clients cannot use the client credentials grant.");
             }
         }
         else if (string.IsNullOrEmpty(client.ClientSecret) || client.ClientSecret.Length < MinimumSecretLength)
         {
-            Error($"confidential clients need a client secret of at least {MinimumSecretLength} characters.");
+            Error(Fields.ClientSecret, $"Confidential clients need a client secret of at least {MinimumSecretLength} characters.");
         }
 
-        if (grants.Contains(OidcGrantType.RefreshToken) && !usesCode)
+        if (grants.Contains(ClientGrantType.RefreshToken) && !usesCode)
         {
-            Error("the refresh token grant requires the authorization code grant.");
+            Error(Fields.GrantTypes, "The refresh token grant requires the authorization code grant.");
         }
 
         if (usesCode && client.RedirectUris.Count == 0)
         {
-            Error("the authorization code grant requires at least one redirect URI.");
+            Error(Fields.RedirectUris, "The authorization code grant requires at least one redirect URI.");
         }
 
-        if (!usesCode && (client.RedirectUris.Count > 0 || client.PostLogoutRedirectUris.Count > 0))
+        if (!usesCode && client.RedirectUris.Count > 0)
         {
-            Error("redirect URIs are only used with the authorization code grant.");
+            Error(Fields.RedirectUris, "Redirect URIs are only used with the authorization code grant.");
         }
 
-        foreach (var uri in client.RedirectUris.Concat(client.PostLogoutRedirectUris))
+        if (!usesCode && client.PostLogoutRedirectUris.Count > 0)
         {
-            if (!IsAllowedRedirectUri(uri))
-            {
-                Error($"redirect URI '{uri}' is not allowed. Use an exact HTTPS URL (HTTP only for loopback) or a " +
-                      "private-use scheme such as com.example.app:/callback, without wildcards or fragments.");
-            }
+            Error(Fields.PostLogoutRedirectUris, "Redirect URIs are only used with the authorization code grant.");
         }
+
+        CheckUris(Fields.RedirectUris, client.RedirectUris);
+        CheckUris(Fields.PostLogoutRedirectUris, client.PostLogoutRedirectUris);
 
         foreach (var scope in client.Scopes)
         {
             if (!SupportedScopes.Contains(scope))
             {
-                Error($"scope '{scope}' is not supported.");
+                Error(Fields.Scopes, $"Scope '{scope}' is not supported.");
             }
             else if (UserScopes.Contains(scope) && !usesCode)
             {
-                Error($"scope '{scope}' requires the authorization code grant.");
+                Error(Fields.Scopes, $"Scope '{scope}' requires the authorization code grant.");
             }
         }
 
-        if (client.Scopes.Contains(Scopes.OfflineAccess) != grants.Contains(OidcGrantType.RefreshToken))
+        if (client.Scopes.Contains(Scopes.OfflineAccess) != grants.Contains(ClientGrantType.RefreshToken))
         {
-            Error("the offline_access scope and the refresh token grant go together.");
+            Error(Fields.Scopes, "The offline_access scope and the refresh token grant go together.");
         }
 
         return errors;
+
+        void CheckUris(string field, IEnumerable<string> uris)
+        {
+            foreach (var uri in uris)
+            {
+                if (!IsAllowedRedirectUri(uri))
+                {
+                    Error(field, $"Redirect URI '{uri}' is not allowed. Use an exact HTTPS URL (HTTP only for loopback) or a " +
+                                 "private-use scheme such as com.example.app:/callback, without wildcards or fragments.");
+                }
+            }
+        }
+    }
+
+    /// <summary>Request field names that rule violations refer to.</summary>
+    public static class Fields
+    {
+        public const string ClientId = "clientId";
+        public const string ClientSecret = "clientSecret";
+        public const string GrantTypes = "grantTypes";
+        public const string RedirectUris = "redirectUris";
+        public const string PostLogoutRedirectUris = "postLogoutRedirectUris";
+        public const string Scopes = "scopes";
     }
 
     /// <summary>
@@ -147,12 +178,12 @@ public static partial class OidcClientRules
         var descriptor = new OpenIddictApplicationDescriptor
         {
             ClientId = clientId,
-            ClientType = client.ClientType == OidcClientType.Public ? ClientTypes.Public : ClientTypes.Confidential,
-            ClientSecret = client.ClientType == OidcClientType.Confidential ? client.ClientSecret : null,
+            ClientType = client.ClientType == ClientType.Public ? ClientTypes.Public : ClientTypes.Confidential,
+            ClientSecret = client.ClientType == ClientType.Confidential ? client.ClientSecret : null,
             ConsentType = client.ConsentType switch
             {
-                OidcConsentType.Implicit => ConsentTypes.Implicit,
-                OidcConsentType.External => ConsentTypes.External,
+                ClientConsentType.Implicit => ConsentTypes.Implicit,
+                ClientConsentType.External => ConsentTypes.External,
                 _ => ConsentTypes.Explicit,
             },
             DisplayName = string.IsNullOrWhiteSpace(client.DisplayName) ? clientId : client.DisplayName,
@@ -163,12 +194,12 @@ public static partial class OidcClientRules
         descriptor.Permissions.Add(Permissions.Endpoints.Token);
         descriptor.Permissions.Add(Permissions.Endpoints.Revocation);
 
-        if (client.ClientType == OidcClientType.Confidential)
+        if (client.ClientType == ClientType.Confidential)
         {
             descriptor.Permissions.Add(Permissions.Endpoints.Introspection);
         }
 
-        if (grants.Contains(OidcGrantType.AuthorizationCode))
+        if (grants.Contains(ClientGrantType.AuthorizationCode))
         {
             descriptor.Permissions.Add(Permissions.Endpoints.Authorization);
             descriptor.Permissions.Add(Permissions.Endpoints.EndSession);
@@ -177,12 +208,12 @@ public static partial class OidcClientRules
             descriptor.Requirements.Add(Requirements.Features.ProofKeyForCodeExchange);
         }
 
-        if (grants.Contains(OidcGrantType.RefreshToken))
+        if (grants.Contains(ClientGrantType.RefreshToken))
         {
             descriptor.Permissions.Add(Permissions.GrantTypes.RefreshToken);
         }
 
-        if (grants.Contains(OidcGrantType.ClientCredentials))
+        if (grants.Contains(ClientGrantType.ClientCredentials))
         {
             descriptor.Permissions.Add(Permissions.GrantTypes.ClientCredentials);
         }

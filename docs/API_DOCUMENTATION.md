@@ -77,6 +77,13 @@ with a `Retry-After` header), 500 (generic message only). See
 | GET | `/api/v1/permissions/{id}` | `Permissions.View` | | 200 |
 | POST | `/api/v1/permissions` | `Permissions.Create` | | 201 |
 | PUT | `/api/v1/permissions/{id}` | `Permissions.Update` | | 200 |
+| GET | `/api/v1/clients` | `Clients.View` | | 200 (paged) |
+| GET | `/api/v1/clients/{clientId}` | `Clients.View` | | 200 |
+| POST | `/api/v1/clients` | `Clients.Create` | | 201 |
+| PUT | `/api/v1/clients/{clientId}` | `Clients.Update` | | 200 |
+| PUT | `/api/v1/clients/{clientId}/status` | `Clients.Update` | | 200 |
+| POST | `/api/v1/clients/{clientId}/secret` | `Clients.Update` | | 200 |
+| DELETE | `/api/v1/clients/{clientId}` | `Clients.Delete` | | 200 |
 | GET | `/health` | anonymous | | 200 `Healthy` (plain text) |
 
 "session" means a session cookie or a bearer access token (see [Authentication](#authentication)). With a bearer
@@ -188,7 +195,8 @@ Revoke one session (404 if it is not an active session of the caller), or all bu
 ## Roles and permissions
 
 **Platform permissions** guard this API and are fixed: `Users.View`, `Roles.View`, `Roles.Create`, `Roles.Update`,
-`Roles.Delete`, `Roles.Assign`, `Permissions.View`, `Permissions.Create`, `Permissions.Update`, `Permissions.Assign`.
+`Roles.Delete`, `Roles.Assign`, `Permissions.View`, `Permissions.Create`, `Permissions.Update`, `Permissions.Assign`,
+`Clients.View`, `Clients.Create`, `Clients.Update`, `Clients.Delete`.
 The Admin role holds all of them; SuperAdmin holds all of them implicitly. **Application permissions** belong to one
 client application (for example `Products.View` of `ecommerce-app`); they are created here and reach the application
 in access tokens (see [Access token claims](#access-token-claims)). Grant either kind to roles or directly to users.
@@ -278,6 +286,89 @@ Grants the permission to the role or (directly) to the user; granting it again s
 ```
 
 `platformPermissions` is everything the user holds on the platform now, through roles or directly.
+
+## Client applications
+
+Every application that signs users in through ReusableAuth, or calls APIs with client credentials, is a registered
+client. Clients declared under `OpenIddict:Clients` in configuration are re-applied at every startup and are
+read-only here (`managedBy: "Configuration"`, 409 on any change); remove one from configuration to manage it here.
+
+### POST /api/v1/clients
+
+A browser or mobile app (public client, authorization code + PKCE):
+
+```json
+{ "clientId": "ecommerce-app", "clientType": "Public", "displayName": "E-commerce", "consentType": "Implicit",
+  "grantTypes": [ "AuthorizationCode", "RefreshToken" ],
+  "redirectUris": [ "https://shop.example.com/callback" ],
+  "postLogoutRedirectUris": [ "https://shop.example.com/" ],
+  "scopes": [ "openid", "profile", "email", "offline_access", "permissions" ] }
+```
+
+A backend service (confidential client, client credentials):
+
+```json
+{ "clientId": "inventory-worker", "clientType": "Confidential", "consentType": "Implicit",
+  "grantTypes": [ "ClientCredentials" ], "scopes": [ "reusableauth.api" ] }
+```
+
+| Field | Rules |
+|---|---|
+| `clientId` | 3-100 lowercase letters, digits, `.`, `_`, `-`; unique (409). Cannot change later. |
+| `clientType` | `Public` (no secret: SPAs, mobile, desktop) or `Confidential` (keeps a secret: servers). Cannot change later. |
+| `consentType` | `Explicit` (consent page), `Implicit` (none; first-party apps only) or `External` (only users already authorized). |
+| `grantTypes` | `AuthorizationCode`, `RefreshToken` (needs `AuthorizationCode`), `ClientCredentials` (confidential only). |
+| `redirectUris`, `postLogoutRedirectUris` | Authorization code clients only, at most 20 each. Exact HTTPS URLs, HTTP only on loopback, or a private-use scheme (`com.example.app:/callback`). No wildcards or fragments. |
+| `scopes` | `openid`, `profile`, `email`, `roles`, `permissions`, `offline_access` (with `RefreshToken`, and only then) need the authorization code grant; `reusableauth.api` is allowed for any client. |
+
+Errors name the field (`"field": "redirectUris"`). The response is 201 with the client and, for a confidential
+client, its generated secret (`Cache-Control: no-store`). **This is the only time the secret is shown**; only its
+hash is stored.
+
+```json
+{ "success": true, "message": "Client application registered.", "data": {
+  "client": { "clientId": "inventory-worker", "displayName": "inventory-worker", "clientType": "Confidential",
+    "consentType": "Implicit", "status": "Active", "managedBy": "Api", "grantTypes": [ "ClientCredentials" ],
+    "redirectUris": [], "postLogoutRedirectUris": [], "scopes": [ "reusableauth.api" ],
+    "createdAtUtc": "...", "updatedAtUtc": null },
+  "clientSecret": "Xq3...43 characters..." }, "errors": null }
+```
+
+`scopes` in responses are what the client may request: authorization code clients always include `openid`, and
+`offline_access` appears exactly when `RefreshToken` is granted.
+
+### GET /api/v1/clients · GET /api/v1/clients/{clientId}
+
+Paged (`page`, `pageSize`, `search` matching the start of the client id or display name), ordered by client id. Each
+item is the `client` object above. Secrets are never returned.
+
+### PUT /api/v1/clients/{clientId}
+
+The same body as POST without `clientId` and `clientType`; it replaces the settings. If the change removes a grant type
+or scope (or the endpoints that come with them), the client's tokens and authorizations are revoked so the reduced
+access applies at once, and `message` says so. Other changes (display name, consent type, added redirect URIs or
+scopes) leave issued tokens alone.
+
+### PUT /api/v1/clients/{clientId}/status
+
+```json
+{ "status": "Disabled" }
+```
+
+A disabled client cannot start sign-ins (`unauthorized_client`), redeem codes or refresh tokens, use client credentials
+or introspect tokens (`invalid_client`); all its tokens and authorizations are revoked, and its origin is no longer
+allowed by CORS. `{ "status": "Active" }` enables it again; users sign in again from scratch.
+
+### POST /api/v1/clients/{clientId}/secret
+
+Confidential clients only (409 for public clients). Generates a new secret and returns it once
+(`data: { "clientId": "...", "clientSecret": "..." }`); the old secret stops working immediately. Tokens already
+issued stay valid until they expire; disable and re-enable the client to revoke them as well.
+
+### DELETE /api/v1/clients/{clientId}
+
+Deletes the client together with its tokens, authorizations and application permissions (and those permissions'
+role and user grants), in one transaction.
 
 ## OpenID Connect endpoints
 

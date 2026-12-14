@@ -8,8 +8,9 @@ through OAuth 2.0 / OpenID Connect instead of rebuilding login, registration, pa
 > 3 (authentication: registration, login with cookie sessions, email verification, forgot/reset/change password,
 > session management), 4 (OpenID Connect with OpenIddict: Authorization Code + PKCE, refresh token rotation with
 > reuse detection, client credentials, revocation, introspection, hosted login/consent/logout pages) and
-> 5 (roles, permissions, permission-based authorization and the first-administrator bootstrap) are complete.
-> Client management through the API, audit logs and Docker are not implemented yet. See [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) for the endpoints. See [CLAUDE.md](CLAUDE.md) section 20 for the phase plan.
+> 5 (roles, permissions, permission-based authorization and the first-administrator bootstrap) and 6 (client
+> application management API with generated secrets, enable/disable and revocation) are complete.
+> Audit logs, signing key storage for production and Docker are not implemented yet. See [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) for the endpoints. See [CLAUDE.md](CLAUDE.md) section 20 for the phase plan.
 
 ## Technology stack
 
@@ -73,7 +74,7 @@ Outside Development these have no usable defaults and the API refuses to start u
 | `OpenIddict:Server:SigningCertificates`, `OpenIddict:Server:EncryptionCertificates` | RSA certificates for tokens: PFX `Path` + `Password` (from secrets), or `Thumbprint` in the certificate store. See [docs/SECURITY.md](docs/SECURITY.md#oauth-20--openid-connect) for rotation. |
 | `OpenIddict:Server:Issuer` | Recommended: the public HTTPS URL of the identity provider. |
 | `OpenIddict:Clients:<client-id>` | Client applications to register at startup (type, consent, grant types, exact redirect URIs, scopes). Confidential secrets: `OpenIddict__Clients__<client-id>__ClientSecret`. |
-| `Cors:AllowedOrigins` | Browser origins (SPAs) allowed to call the token, userinfo and revocation endpoints. |
+| `Cors:AllowedOrigins` | Extra browser origins allowed to call the token, userinfo and revocation endpoints. The origins of registered public clients' redirect URIs are allowed automatically. |
 | `Bootstrap:SuperAdminEmail` | Optional, one-off: see [Creating the first administrator](#creating-the-first-administrator). |
 
 In Development, emails are written as `.eml` files to `src/ReusableAuth.API/App_Data/emails` instead of being sent;

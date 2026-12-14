@@ -74,13 +74,16 @@ public static class DependencyInjection
         return services;
     }
 
-    /// <summary>Roles, permissions, and creating the first SuperAdmin.</summary>
+    /// <summary>Roles, permissions, client applications, and creating the first SuperAdmin.</summary>
     private static IServiceCollection AddAuthorizationServices(this IServiceCollection services)
     {
         services.AddScoped<IRoleService, RoleService>();
         services.AddScoped<IPermissionRepository, PermissionRepository>();
         services.AddScoped<IPermissionService, PermissionService>();
-        services.AddScoped<IClientDirectory, ClientDirectory>();
+        services.AddMemoryCache();
+        services.AddScoped<ClientDirectory>();
+        services.AddScoped<IClientDirectory>(provider => provider.GetRequiredService<ClientDirectory>());
+        services.AddScoped<IClientService, ClientService>();
 
         services.AddOptions<BootstrapOptions>()
             .BindConfiguration(BootstrapOptions.SectionName)

@@ -1,3 +1,4 @@
+using ReusableAuth.Domain.Enums;
 using ReusableAuth.Infrastructure.OpenIddict;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
@@ -7,8 +8,8 @@ public sealed class OidcClientRulesTests
 {
     private static OidcClientDefinition Spa() => new()
     {
-        ClientType = OidcClientType.Public,
-        GrantTypes = [OidcGrantType.AuthorizationCode, OidcGrantType.RefreshToken],
+        ClientType = ClientType.Public,
+        GrantTypes = [ClientGrantType.AuthorizationCode, ClientGrantType.RefreshToken],
         RedirectUris = ["https://app.example.com/callback"],
         PostLogoutRedirectUris = ["https://app.example.com/"],
         Scopes = ["openid", "profile", "offline_access", OidcConstants.ApiScope],
@@ -16,9 +17,9 @@ public sealed class OidcClientRulesTests
 
     private static OidcClientDefinition Service() => new()
     {
-        ClientType = OidcClientType.Confidential,
+        ClientType = ClientType.Confidential,
         ClientSecret = new string('s', OidcClientRules.MinimumSecretLength),
-        GrantTypes = [OidcGrantType.ClientCredentials],
+        GrantTypes = [ClientGrantType.ClientCredentials],
         Scopes = [OidcConstants.ApiScope],
     };
 
@@ -50,7 +51,7 @@ public sealed class OidcClientRulesTests
     public void PublicClientUsingClientCredentials_IsRejected()
     {
         var client = Spa();
-        client.GrantTypes.Add(OidcGrantType.ClientCredentials);
+        client.GrantTypes.Add(ClientGrantType.ClientCredentials);
 
         Assert.Contains(OidcClientRules.Validate("spa-app", client), error => error.Contains("client credentials"));
     }
@@ -100,7 +101,7 @@ public sealed class OidcClientRulesTests
         var withoutScope = Spa();
         withoutScope.Scopes.Remove("offline_access");
         var withoutGrant = Spa();
-        withoutGrant.GrantTypes.Remove(OidcGrantType.RefreshToken);
+        withoutGrant.GrantTypes.Remove(ClientGrantType.RefreshToken);
 
         Assert.NotEmpty(OidcClientRules.Validate("spa-app", withoutScope));
         Assert.NotEmpty(OidcClientRules.Validate("spa-app", withoutGrant));
