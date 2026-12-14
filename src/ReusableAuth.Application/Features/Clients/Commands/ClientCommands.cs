@@ -4,6 +4,7 @@ using ReusableAuth.Application.Common.Exceptions;
 using ReusableAuth.Application.Common.Interfaces;
 using ReusableAuth.Application.Common.Models;
 using ReusableAuth.Application.Features.Clients.DTOs;
+using ReusableAuth.Domain.Constants;
 using ReusableAuth.Domain.Enums;
 
 namespace ReusableAuth.Application.Features.Clients.Commands;
@@ -56,6 +57,18 @@ public interface IClientSettingsRequest
     IReadOnlyList<string>? Scopes { get; }
 }
 
+internal static class ClientAudit
+{
+    public static AuditEntry Entry(string eventType, string clientId, params (string Key, string? Value)[] details) =>
+        new(eventType)
+        {
+            ClientId = clientId,
+            TargetType = AuditTargets.Client,
+            TargetId = clientId,
+            Details = details.Length == 0 ? null : details.ToDictionary(d => d.Key, d => d.Value),
+        };
+}
+
 internal static class ClientCommandExtensions
 {
     /// <summary>Trimmed, de-duplicated settings. Redirect URIs keep their case: they are compared exactly.</summary>
@@ -87,6 +100,7 @@ internal static class ClientCommandExtensions
 }
 
 internal sealed class CreateClientCommandHandler(
+    IAuditLog auditLog,
     IClientService clients,
     IRequestContext requestContext,
     TypeAdapterConfig mapping,
@@ -105,11 +119,14 @@ internal sealed class CreateClientCommandHandler(
 
         logger.LogInformation("User {ActorId} registered {ClientType} client {ClientId}.",
             requestContext.UserId, client.ClientType, client.ClientId);
+        await auditLog.RecordAsync(
+            ClientAudit.Entry(AuditEvents.ClientCreated, client.ClientId, ("clientType", client.ClientType.ToString())), cancellationToken);
         return new RegisteredClientDto(client.Adapt<ClientDto>(mapping), secret.Length == 0 ? null : secret);
     }
 }
 
 internal sealed class UpdateClientCommandHandler(
+    IAuditLog auditLog,
     IClientService clients,
     IRequestContext requestContext,
     TypeAdapterConfig mapping,
@@ -125,6 +142,8 @@ internal sealed class UpdateClientCommandHandler(
 
         logger.LogInformation("User {ActorId} updated client {ClientId} (tokens revoked: {TokensRevoked}).",
             requestContext.UserId, existing.ClientId, revoked);
+        await auditLog.RecordAsync(
+            ClientAudit.Entry(AuditEvents.ClientUpdated, existing.ClientId, ("tokensRevoked", revoked ? "true" : "false")), cancellationToken);
         var client = (await clients.FindAsync(existing.ClientId, cancellationToken))!;
         return new ClientCommandResult(
             client.Adapt<ClientDto>(mapping), revoked ? ClientMessages.UpdatedAndRevoked : ClientMessages.Updated);
@@ -132,6 +151,7 @@ internal sealed class UpdateClientCommandHandler(
 }
 
 internal sealed class SetClientStatusCommandHandler(
+    IAuditLog auditLog,
     IClientService clients,
     IRequestContext requestContext,
     TypeAdapterConfig mapping,
@@ -148,6 +168,8 @@ internal sealed class SetClientStatusCommandHandler(
         await clients.SetStatusAsync(client.ClientId, request.Status, cancellationToken);
 
         logger.LogInformation("User {ActorId} set client {ClientId} to {Status}.", requestContext.UserId, client.ClientId, request.Status);
+        await auditLog.RecordAsync(
+            ClientAudit.Entry(AuditEvents.ClientStatusChanged, client.ClientId, ("status", request.Status.ToString())), cancellationToken);
         client = (await clients.FindAsync(client.ClientId, cancellationToken))!;
         return new ClientCommandResult(
             client.Adapt<ClientDto>(mapping),
@@ -156,6 +178,7 @@ internal sealed class SetClientStatusCommandHandler(
 }
 
 internal sealed class RotateClientSecretCommandHandler(
+    IAuditLog auditLog,
     IClientService clients,
     IRequestContext requestContext,
     ILogger<RotateClientSecretCommandHandler> logger) : ICommandHandler<RotateClientSecretCommand, ClientSecretDto>
@@ -171,11 +194,13 @@ internal sealed class RotateClientSecretCommandHandler(
         var secret = await clients.RotateSecretAsync(client.ClientId, cancellationToken);
 
         logger.LogInformation("User {ActorId} rotated the secret of client {ClientId}.", requestContext.UserId, client.ClientId);
+        await auditLog.RecordAsync(ClientAudit.Entry(AuditEvents.ClientSecretRotated, client.ClientId), cancellationToken);
         return new ClientSecretDto(client.ClientId, secret);
     }
 }
 
 internal sealed class DeleteClientCommandHandler(
+    IAuditLog auditLog,
     IClientService clients,
     IRequestContext requestContext,
     ILogger<DeleteClientCommandHandler> logger) : ICommandHandler<DeleteClientCommand>
@@ -186,6 +211,7 @@ internal sealed class DeleteClientCommandHandler(
         await clients.DeleteAsync(client.ClientId, cancellationToken);
 
         logger.LogInformation("User {ActorId} deleted client {ClientId}.", requestContext.UserId, client.ClientId);
+        await auditLog.RecordAsync(ClientAudit.Entry(AuditEvents.ClientDeleted, client.ClientId), cancellationToken);
         return Unit.Value;
     }
 }

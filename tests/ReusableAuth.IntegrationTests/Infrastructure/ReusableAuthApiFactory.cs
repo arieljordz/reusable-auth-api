@@ -75,6 +75,9 @@ public sealed class ReusableAuthApiFactory : WebApplicationFactory<Program>, IAs
             ["RateLimiting:Authentication:PermitLimit"] = "100000",
             ["RateLimiting:AccountEmail:PermitLimit"] = "100000",
             ["RateLimiting:Token:PermitLimit"] = "100000",
+            ["RateLimiting:Global:PermitLimit"] = "100000",
+            // Tests run the maintenance pass directly; a timer would race with them on the shared database.
+            ["Maintenance:Enabled"] = "false",
             ["Serilog:MinimumLevel:Default"] = "Warning",
             ["Serilog:MinimumLevel:Override:Microsoft.AspNetCore"] = "Warning",
             ["Serilog:MinimumLevel:Override:Microsoft.EntityFrameworkCore.Database.Command"] = "Warning",

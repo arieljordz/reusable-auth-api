@@ -30,6 +30,7 @@ public static class DependencyInjection
         services.AddIdentityServices();
         services.AddOpenIddictServices();
         services.AddAuthorizationServices();
+        services.AddAuditing();
 
         return services;
     }
@@ -70,6 +71,22 @@ public static class DependencyInjection
         });
 
         services.AddScoped<ISessionRepository, SessionRepository>();
+
+        return services;
+    }
+
+    /// <summary>The audit trail: recording, querying, and the maintenance job that also applies its retention.</summary>
+    private static IServiceCollection AddAuditing(this IServiceCollection services)
+    {
+        services.AddScoped<IAuditLog, AuditLogWriter>();
+        services.AddScoped<IAuditLogReader, AuditLogReader>();
+
+        services.AddOptions<MaintenanceOptions>()
+            .BindConfiguration(MaintenanceOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddScoped<MaintenanceRunner>();
+        services.AddHostedService<MaintenanceService>();
 
         return services;
     }

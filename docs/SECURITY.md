@@ -1,12 +1,11 @@
 # Security
 
-**Status:** covers Phases 1 to 6 (foundation, passwords, account flows and sessions, OAuth 2.0 / OpenID Connect,
-roles and permissions, client management).
-Client management, audit logging and deployment hardening are documented as they are built (Phases 6 to 8).
+**Status:** covers Phases 1 to 7 (foundation, passwords, account flows and sessions, OAuth 2.0 / OpenID Connect,
+roles and permissions, client management, security and auditing). Deployment security follows in Phase 8.
 
 ## In place
 
-- **No secrets in source control.** `appsettings.json` has an empty connection string. Development uses LocalDB with
+- **No secrets in source control.** `appsettings.json` has an empty connection string. Development uses a local SQL Server with
   Windows authentication. Other environments supply `ConnectionStrings__DefaultConnection` via environment variables,
   user secrets or a secret manager. The host refuses to start without it.
 - **No internal details in responses.** Unhandled exceptions return a generic 500 message; the exception is only logged
@@ -14,6 +13,11 @@ Client management, audit logging and deployment hardening are documented as they
 - **Swagger is Development-only.** It is not mapped in other environments (covered by an integration test).
 - **HTTPS** redirection everywhere, HSTS outside Development.
 - **Sensitive EF Core logging** can only be enabled in Development.
+- **Browser hardening headers** on every response: `X-Frame-Options: DENY` and CSP `frame-ancestors 'none'` (the
+  login and consent pages cannot be framed for clickjacking), `Referrer-Policy: no-referrer` (URLs carrying
+  authorization codes never leak through `Referer`), `X-Content-Type-Options: nosniff`, and a Content-Security-Policy
+  that allows no scripts and nothing from other origins (Swagger UI, Development only, is exempt). Responses get
+  `Cache-Control: no-store` unless an endpoint sets its own caching.
 
 ## Password security
 
@@ -133,11 +137,20 @@ Implicit, hybrid and the password (ROPC) grant are not enabled, and integration 
 - `OpenIddict:Server:KeySource` is `Certificates` outside Development, and the API refuses to start otherwise.
   Development generates self-signed RSA certificates once into `App_Data/keys` (gitignored); tests use in-memory keys.
 - Configure `SigningCertificates` and `EncryptionCertificates` with PFX files (`Path`, `Password` from secrets) or
-  certificate store thumbprints. Each needs an RSA private key and must currently be valid.
-- **Rotation:** add the new signing certificate next to the old one. All listed certificates are published in
-  `/.well-known/jwks`, so tokens signed with any of them validate; OpenIddict chooses which valid certificate signs new
-  tokens. Remove the old certificate only after the longest token lifetime has passed (and before it expires).
-  Rotate encryption certificates the same way, keeping the old one until existing refresh tokens have expired.
+  certificate store thumbprints. Each needs an RSA private key. At least one of each must be valid now, or the API
+  refuses to start.
+- Expired certificates are skipped with a startup warning, so an old certificate left in configuration does not take
+  the server down. A certificate within 30 days of expiry is reported at every start.
+- **Rotation, without downtime:**
+  1. Add the next signing certificate next to the current one, with a `NotBefore` a few days ahead. It is published in
+     `/.well-known/jwks` at once, but a certificate that is not valid yet is never used to sign, so resource servers
+     and client libraries pick up the new key before any token is signed with it.
+  2. From its `NotBefore`, OpenIddict signs with the valid certificate that expires last, so the new one takes over.
+  3. Remove the old certificate once the longest token lifetime (refresh tokens: 14 days by default) has passed, and
+     before it expires.
+
+  Rotate encryption certificates the same way, keeping the old one until the refresh tokens it encrypted have expired.
+  An integration test checks that a not-yet-valid key is published but not used, and that an expired one is dropped.
 - Set `OpenIddict:Server:Issuer` to the public HTTPS URL in production. Without it the issuer is taken from each
   request's host, which is wrong behind a proxy or with several host names.
 - The server only accepts HTTPS. Behind a TLS-terminating proxy, forwarded headers must be configured (Phase 8).
@@ -177,7 +190,8 @@ management API sends no CORS headers.
 - **Application permissions in tokens** (`permissions` scope) are limited to the requesting client's own permissions,
   go only into the access token, and are rebuilt on refresh, so they are at most one access token lifetime (15 minutes)
   stale. Client applications must still authorize on their backend, from the validated token.
-- Role, permission and membership changes are logged with the acting user id. Persistent audit logs come in Phase 7.
+- Role, permission and membership changes, and refused escalation attempts, are recorded in the audit log with the
+  acting user (see [Audit logging and monitoring](#audit-logging-and-monitoring)).
 
 ## Client management
 
@@ -195,14 +209,46 @@ management API sends no CORS headers.
 - **Deleting** a client removes its tokens, authorizations and application permissions in one transaction.
 - **Configured clients** (`OpenIddict:Clients`) are read-only through the API, so the API cannot silently diverge from
   configuration that the next restart would re-apply.
-- Client changes are logged with the acting user id; persistent audit logs come in Phase 7.
+- Client changes are recorded in the audit log with the acting user. The audit log never contains secrets.
 
 ## Rate limiting
 
 Per-IP fixed windows (`RateLimiting` section): 10 requests/minute for register, login (JSON and hosted page),
 verify-email, reset-password and change-password; 5 per 15 minutes for the email-sending endpoints; 60 per minute for
-`/connect/token`. Rejections return 429 with `Retry-After` and the standard envelope. Behind a reverse proxy, configure
+`/connect/token`. A global limit of 300 requests per minute per IP applies to every request on top of these (`/health`
+excluded), which covers the management API and the revocation, introspection, userinfo and discovery endpoints.
+Rejections return 429 with `Retry-After` and the standard envelope. Behind a reverse proxy, configure
 forwarded headers (Phase 8) so limits apply to the real client IP.
+
+## Audit logging and monitoring
+
+Security events are stored in the `AuditLogs` table and also written to the application log (Serilog). Every entry
+has the event type, UTC time, outcome, the account concerned, the acting user, the client, the IP address and user
+agent, the target (role, permission, client, session or endpoint) and a few non-sensitive details.
+
+| Area | Events |
+|---|---|
+| Sign-in and account | `auth.login_succeeded`, `auth.login_failed` (reason: `invalid_credentials`, `unknown_account`, `locked_out`, `email_not_verified`, `account_disabled`, ...), `auth.account_locked_out`, `auth.logout`, `auth.registered`, `auth.email_verified`, `auth.password_reset_requested`, `auth.password_reset`, `auth.password_changed`, `auth.session_revoked` |
+| OpenID Connect | `oidc.client_sign_in`, `oidc.consent_granted`, `oidc.consent_denied`, `oidc.client_credentials_issued`, `oidc.token_reuse` (a refresh token or code was replayed; the chain is revoked) |
+| Authorization | `authz.access_denied` (an authenticated caller lacked an endpoint's permission), `authz.escalation_denied` (an administrator tried to act beyond their own authority) |
+| Administration | `role.*`, `permission.*`, `client.*`, `admin.superadmin_bootstrapped` |
+
+- **What is never recorded:** passwords, tokens, client secrets, reset or verification links, and the email typed into
+  a failed login for an unknown account (it may be a mistyped password). Failed logins against a real account record
+  its id, not the address.
+- **Responses do not change.** A lockout is visible only in the audit log; the caller still gets the generic
+  invalid-credentials message, so the log adds no account enumeration.
+- **Alerting:** `auth.account_locked_out`, `oidc.token_reuse`, `authz.access_denied`, `authz.escalation_denied` and
+  every failed event are written to the application log at Warning level, so log tooling can alert on them (for
+  example on any `oidc.token_reuse`, or on bursts of `auth.login_failed` from one IP address).
+- **Reading:** `GET /api/v1/audit-logs` needs `AuditLogs.View` (Admin has it). Entries hold IP addresses and user
+  agents, which are personal data: grant it sparingly.
+- **Reliability:** an audit write never fails the user's operation. If the database write fails, the event is still
+  in the application log, with the error.
+- **Retention:** the maintenance job (hourly, `Maintenance` section) deletes audit events older than
+  `AuditLogRetention` (365 days by default) and sessions that ended more than `EndedSessionRetention` ago (30 days). It
+  also prunes OpenIddict tokens and authorizations older than the refresh token lifetime plus one day, so a redeemed
+  refresh token stays on record as long as it could be replayed and reuse detection keeps working.
 
 ## Email delivery
 
@@ -212,10 +258,21 @@ to `App_Data/emails` (gitignored) instead of sending anything.
 
 ## Data protection keys
 
-Cookies and Identity tokens are protected with ASP.NET Core Data Protection (application name `ReusableAuth`). Keys
-are currently stored in the default per-machine location. **Before running more than one instance, or in containers,
-keys must be persisted to shared, protected storage** (Phase 7/8); otherwise sessions and emailed links break when a
-request hits another instance or after a redeploy.
+The session and antiforgery cookies, and the email verification and password reset links, are protected with ASP.NET
+Core Data Protection (application name `ReusableAuth`).
+
+- **Shared storage:** keys are stored in the `DataProtectionKeys` table, so every instance uses the same keys and
+  they survive restarts and redeployments. A new key is created every `DataProtection:KeyLifetime` (90 days); older
+  keys keep decrypting what they protected.
+- **Encrypted at rest:** outside Development, `DataProtection:Certificate` (a PFX `Path` with its `Password` from
+  secrets, or a store `Thumbprint`) is required, and the API refuses to start without it. Keys are encrypted with it
+  before they are written, so a database dump does not expose them. Development stores them unencrypted and logs a
+  warning.
+- **Rotating the certificate:** set the new one as `DataProtection:Certificate` and move the old one to
+  `DataProtection:PreviousCertificates`. Keep it there until every key it encrypted has expired (the key lifetime plus
+  the longest-lived protected data, such as a 14-day persistent session cookie).
+- Moving to database storage invalidates cookies and links protected with keys from the previous per-machine
+  location: users signed in before the upgrade sign in again once.
 
 ## Known gaps
 
@@ -224,9 +281,13 @@ request hits another instance or after a redeploy.
 - No back-channel or front-channel logout notifications to client applications.
 - No endpoints yet to disable or lock accounts (`PUT /api/v1/users/{id}/status`) or update profiles
   (`PUT /api/v1/users/me`).
-- Audit logging and key storage for multiple instances (Phase 7); forwarded headers and deployment (Phase 8).
+- Forwarded headers and deployment hardening (Phase 8). Until forwarded headers are configured, audit IP addresses
+  and per-IP rate limits behind a reverse proxy see the proxy's address.
+- The audit log is append-only by design (no endpoint changes or deletes entries; only retention removes them), but it
+  is not tamper-evident: anyone with write access to the database can alter it. Ship the application log to a
+  separate store if you need an independent record.
+- Each audit event is one extra database insert on the request path.
 
 ## To be documented
 
-- Audit logging and security monitoring (Phase 7)
 - Deployment security (Phase 8)

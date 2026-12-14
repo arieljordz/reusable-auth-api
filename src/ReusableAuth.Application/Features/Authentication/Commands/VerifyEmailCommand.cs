@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using ReusableAuth.Application.Common.Exceptions;
 using ReusableAuth.Application.Common.Interfaces;
 using ReusableAuth.Application.Common.Models;
+using ReusableAuth.Domain.Constants;
 
 namespace ReusableAuth.Application.Features.Authentication.Commands;
 
@@ -11,6 +12,7 @@ namespace ReusableAuth.Application.Features.Authentication.Commands;
 public sealed record VerifyEmailCommand(Guid UserId, string Token) : ICommand;
 
 internal sealed class VerifyEmailCommandHandler(
+    IAuditLog auditLog,
     IIdentityService identityService,
     ILogger<VerifyEmailCommandHandler> logger) : ICommandHandler<VerifyEmailCommand>
 {
@@ -28,10 +30,12 @@ internal sealed class VerifyEmailCommandHandler(
         if (!result.Succeeded)
         {
             logger.LogWarning("Email verification failed for user {UserId}.", user.Id);
+            await auditLog.RecordAsync(new AuditEntry(AuditEvents.EmailVerified, Succeeded: false) { UserId = user.Id }, cancellationToken);
             throw ValidationException.For("token", AuthMessages.InvalidVerificationLink);
         }
 
         logger.LogInformation("Email verified for user {UserId}.", user.Id);
+        await auditLog.RecordAsync(new AuditEntry(AuditEvents.EmailVerified) { UserId = user.Id }, cancellationToken);
         return Unit.Value;
     }
 }

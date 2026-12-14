@@ -13,6 +13,12 @@ public sealed class RateLimitingOptions
     /// <summary>Endpoints that send email: resend-verification, forgot-password.</summary>
     public FixedWindowLimit AccountEmail { get; set; } = new() { PermitLimit = 5, Window = TimeSpan.FromMinutes(15) };
 
+    /// <summary>
+    /// Every request, per client IP, on top of the endpoint limits above (/health excluded). Covers what has no limit of its
+    /// own: the management API and the revocation, introspection, userinfo and discovery endpoints.
+    /// </summary>
+    public FixedWindowLimit Global { get; set; } = new() { PermitLimit = 300, Window = TimeSpan.FromMinutes(1) };
+
     /// <summary>The OAuth token endpoint (code exchange, refresh, client credentials). Higher: called by apps, not typed by people.</summary>
     public FixedWindowLimit Token { get; set; } = new() { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) };
 

@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using ReusableAuth.Application.Common.Interfaces;
 using ReusableAuth.Domain.Constants;
 using ReusableAuth.Domain.Enums;
 using ReusableAuth.Infrastructure.Persistence.Context;
@@ -40,6 +41,7 @@ public enum BootstrapOutcome
 public sealed class SuperAdminBootstrapper(
     UserManager<ApplicationUser> userManager,
     ApplicationDbContext dbContext,
+    IAuditLog auditLog,
     ILogger<SuperAdminBootstrapper> logger)
 {
     public async Task<BootstrapOutcome> RunAsync(string email, CancellationToken cancellationToken)
@@ -73,6 +75,13 @@ public sealed class SuperAdminBootstrapper(
         }
 
         logger.LogWarning("User {UserId} was made SuperAdmin from Bootstrap:SuperAdminEmail. Remove the setting now.", user.Id);
+        await auditLog.RecordAsync(
+            new AuditEntry(AuditEvents.SuperAdminBootstrapped)
+            {
+                UserId = user.Id,
+                Details = new Dictionary<string, string?> { ["source"] = "Bootstrap:SuperAdminEmail" },
+            },
+            cancellationToken);
         return BootstrapOutcome.Assigned;
     }
 }

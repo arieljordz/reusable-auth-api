@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using ReusableAuth.Application.Common.Interfaces;
 using ReusableAuth.Application.Common.Models;
+using ReusableAuth.Domain.Constants;
 using ReusableAuth.Domain.Enums;
 
 namespace ReusableAuth.Application.Features.Authentication.Commands;
@@ -9,6 +10,7 @@ namespace ReusableAuth.Application.Features.Authentication.Commands;
 public sealed record LogoutCommand : ICommand;
 
 internal sealed class LogoutCommandHandler(
+    IAuditLog auditLog,
     ISessionRepository sessions,
     IAuthenticationCookieService cookies,
     IRequestContext requestContext,
@@ -25,6 +27,9 @@ internal sealed class LogoutCommandHandler(
                 session.Revoke(SessionRevocationReason.Logout, timeProvider.GetUtcNow());
                 await sessions.SaveChangesAsync(cancellationToken);
                 logger.LogInformation("User {UserId} signed out, session {SessionId}.", session.UserId, session.Id);
+                await auditLog.RecordAsync(
+                    new AuditEntry(AuditEvents.Logout) { UserId = session.UserId, TargetType = AuditTargets.Session, TargetId = session.Id.ToString() },
+                    cancellationToken);
             }
         }
 

@@ -12,6 +12,9 @@ public static class RateLimitPolicies
     public const string Authentication = "authentication";
     public const string AccountEmail = "account-email";
     public const string Token = "token";
+
+    /// <summary>Partition prefix of the global per-IP limit (not an endpoint policy).</summary>
+    public const string Global = "global";
 }
 
 public static class RateLimitingExtensions
@@ -38,6 +41,11 @@ public static class RateLimitingExtensions
 
                 await context.HttpContext.Response.WriteAsJsonAsync(ApiResponse.Fail(RejectionMessage), cancellationToken);
             };
+
+            options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+                httpContext.Request.Path.StartsWithSegments("/health")
+                    ? RateLimitPartition.GetNoLimiter("health")
+                    : PerIp(httpContext, RateLimitPolicies.Global, limits => limits.Global));
 
             options.AddPolicy(RateLimitPolicies.Authentication, httpContext =>
                 PerIp(httpContext, RateLimitPolicies.Authentication, limits => limits.Authentication));

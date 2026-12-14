@@ -120,17 +120,19 @@ internal sealed class IdentityService(
 
         if (await userManager.IsLockedOutAsync(user))
         {
-            return new CredentialCheckResult(CredentialCheckStatus.LockedOut, null);
+            return new CredentialCheckResult(CredentialCheckStatus.LockedOut, null, user.Id);
         }
 
         if (!await userManager.CheckPasswordAsync(user, password))
         {
+            var lockoutStarted = false;
             if (await userManager.GetLockoutEnabledAsync(user))
             {
                 await userManager.AccessFailedAsync(user);
+                lockoutStarted = await userManager.IsLockedOutAsync(user);
             }
 
-            return new CredentialCheckResult(CredentialCheckStatus.Invalid, null);
+            return new CredentialCheckResult(CredentialCheckStatus.Invalid, null, user.Id, lockoutStarted);
         }
 
         if (await userManager.GetAccessFailedCountAsync(user) > 0)

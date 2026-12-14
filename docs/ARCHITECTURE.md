@@ -234,3 +234,42 @@ Browser preflight to /connect/* ─► ProtocolCorsPolicyProvider: Cors:AllowedO
 | `IClientService`, `IClientDirectory` | Application `Common/Interfaces` |
 | `ClientService`, `ClientProperties`, `ClientDirectory` (origins cache), `RejectDisabledClients`, `OidcClientRules` | Infrastructure `OpenIddict/` |
 | `ClientsController`, `ProtocolCorsPolicyProvider` | API |
+
+## Auditing and security hardening
+
+Security events go through one abstraction, `IAuditLog` (Application). Use cases record an `AuditEntry` after the
+outcome is known: event type, outcome, the account concerned, client, target and a few non-sensitive details. The
+writer adds the acting user, IP address and user agent from `IRequestContext`. Events that happen outside a use case
+are recorded where they occur:
+
+- Use cases: login, password, session, role, permission and client commands.
+- `AdministrationGuard`: refused escalation attempts.
+- `OidcAuthorizationService`: client sign-in, consent, client credentials.
+- `TokenReuseAuditHandler`: an OpenIddict handler that runs just before `ValidateTokenEntry`.
+- `AuditingAuthorizationResultHandler`: 403 responses from a permission policy.
+
+`AuditLogWriter` sends every event to Serilog and to the `AuditLogs` table. `GET /api/v1/audit-logs` reads them through
+`ListAuditLogsQuery` and `IAuditLogReader` (paged, newest first).
+
+The writer saves each event through its own `DbContext`, so an audit insert never flushes, or is lost with, the use
+case's unsaved changes, and a failed insert is logged instead of failing the request.
+
+`MaintenanceService` (a hosted service) runs `MaintenanceRunner` hourly. It prunes OpenIddict tokens and
+authorizations, ended sessions and audit events past their retention, with set-based deletes that are safe to run from
+several instances at once.
+
+Key material:
+
+- **Token signing and encryption:** X.509 certificates loaded by `ConfigureOpenIddictServerOptions` through
+  `CertificateLoader`. Expired ones are skipped, upcoming ones are published early for rotation, and at least one must
+  be valid now.
+- **Data protection keys:** stored in `ApplicationDbContext` (`IDataProtectionKeyContext`) and encrypted with
+  `DataProtection:Certificate`. `CertificateKeyEncryptor` uses ASP.NET Core's certificate encryptor, and
+  `CertificateKeyDecryptor` decrypts with the current certificate or one in `PreviousCertificates`.
+
+| Concern | Layer |
+|---|---|
+| `AuditLog` entity, `AuditEvents` and `AuditTargets` constants | Domain |
+| `IAuditLog`, `AuditEntry`, `IAuditLogReader`; audit calls in use cases and `AdministrationGuard`; `ListAuditLogsQuery` | Application |
+| `AuditLogWriter`, `AuditLogReader`, `TokenReuseAuditHandler`, `MaintenanceService`, certificate and data protection setup | Infrastructure `Services/`, `Repositories/`, `OpenIddict/`, `Security/` |
+| `AuditLogsController`, `AuditingAuthorizationResultHandler`, `SecurityHeadersMiddleware`, global rate limiter | API |

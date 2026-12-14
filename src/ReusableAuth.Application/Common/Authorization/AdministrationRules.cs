@@ -32,10 +32,18 @@ public static class AdministrationRules
 public sealed class AdministrationGuard(
     IPermissionService permissionService,
     IPermissionRepository permissions,
-    IRequestContext requestContext)
+    IRequestContext requestContext,
+    IAuditLog auditLog)
 {
-    public Task<UserAuthority> CallerAsync(CancellationToken cancellationToken) =>
+    private Task<UserAuthority> CallerAsync(CancellationToken cancellationToken) =>
         permissionService.GetAuthorityAsync(requestContext.RequireUserId(), cancellationToken);
+
+    /// <summary>Renaming a role or changing its description: administrative roles need SuperAdmin.</summary>
+    public async Task EnsureCanManageRoleAsync(RoleInfo role, CancellationToken cancellationToken)
+    {
+        var caller = await CallerAsync(cancellationToken);
+        await EnsureAsync(AdministrationRules.CanManageRole(caller, role.Name), AuditTargets.Role, role.Id, userId: null, cancellationToken);
+    }
 
     /// <summary>Adding a user to a role, or removing them, hands over or takes away everything the role grants.</summary>
     public async Task EnsureCanChangeMembershipAsync(RoleInfo role, Guid userId, CancellationToken cancellationToken)
@@ -44,34 +52,51 @@ public sealed class AdministrationGuard(
         var target = await permissionService.GetAuthorityAsync(userId, cancellationToken);
         var rolePermissions = await permissions.GetRolePermissionsAsync(role.Id, cancellationToken);
 
-        Ensure(AdministrationRules.CanManageRole(caller, role.Name)
-               ?? AdministrationRules.CanManageUser(caller, target)
-               ?? AdministrationRules.CanGrant(caller, PlatformNames(rolePermissions)));
+        await EnsureAsync(
+            AdministrationRules.CanManageRole(caller, role.Name)
+                ?? AdministrationRules.CanManageUser(caller, target)
+                ?? AdministrationRules.CanGrant(caller, PlatformNames(rolePermissions)),
+            AuditTargets.Role, role.Id, userId, cancellationToken);
     }
 
     public async Task EnsureCanChangeRolePermissionAsync(RoleInfo role, Permission permission, CancellationToken cancellationToken)
     {
         var caller = await CallerAsync(cancellationToken);
-        Ensure(AdministrationRules.CanManageRole(caller, role.Name)
-               ?? AdministrationRules.CanGrant(caller, PlatformNames([permission])));
+        await EnsureAsync(
+            AdministrationRules.CanManageRole(caller, role.Name) ?? AdministrationRules.CanGrant(caller, PlatformNames([permission])),
+            AuditTargets.Role, role.Id, userId: null, cancellationToken);
     }
 
     public async Task EnsureCanChangeUserPermissionAsync(Guid userId, Permission permission, CancellationToken cancellationToken)
     {
         var caller = await CallerAsync(cancellationToken);
         var target = await permissionService.GetAuthorityAsync(userId, cancellationToken);
-        Ensure(AdministrationRules.CanManageUser(caller, target)
-               ?? AdministrationRules.CanGrant(caller, PlatformNames([permission])));
+        await EnsureAsync(
+            AdministrationRules.CanManageUser(caller, target) ?? AdministrationRules.CanGrant(caller, PlatformNames([permission])),
+            AuditTargets.Permission, permission.Id, userId, cancellationToken);
     }
 
     private static IEnumerable<string> PlatformNames(IEnumerable<Permission> permissions) =>
         permissions.Where(p => p.IsPlatform).Select(p => p.Name);
 
-    private static void Ensure(string? failure)
+    /// <summary>Refusals are audited: a caller probing past their own authority is worth an alert.</summary>
+    private async Task EnsureAsync(string? failure, string targetType, Guid targetId, Guid? userId, CancellationToken cancellationToken)
     {
-        if (failure is not null)
+        if (failure is null)
         {
-            throw new ForbiddenAccessException(failure);
+            return;
         }
+
+        await auditLog.RecordAsync(
+            new AuditEntry(AuditEvents.EscalationDenied, Succeeded: false)
+            {
+                UserId = userId,
+                TargetType = targetType,
+                TargetId = targetId.ToString(),
+                Details = new Dictionary<string, string?> { ["reason"] = failure },
+            },
+            cancellationToken);
+
+        throw new ForbiddenAccessException(failure);
     }
 }

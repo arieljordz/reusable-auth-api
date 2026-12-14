@@ -37,8 +37,16 @@ public enum CredentialCheckStatus
     LockedOut,
 }
 
-/// <summary><see cref="User"/> is set only when <see cref="Status"/> is <see cref="CredentialCheckStatus.Valid"/>.</summary>
-public sealed record CredentialCheckResult(CredentialCheckStatus Status, UserAccount? User);
+/// <summary>
+/// <see cref="User"/> is set only when <see cref="Status"/> is <see cref="CredentialCheckStatus.Valid"/>.
+/// <see cref="AccountId"/> identifies a known account whose check failed, and <see cref="LockoutStarted"/> says this
+/// failure locked it. Both are for the audit trail only: callers must not let them change the response.
+/// </summary>
+public sealed record CredentialCheckResult(
+    CredentialCheckStatus Status,
+    UserAccount? User,
+    Guid? AccountId = null,
+    bool LockoutStarted = false);
 
 /// <summary>
 /// User account operations backed by ASP.NET Core Identity. Tokens returned and accepted here are URL-safe strings.

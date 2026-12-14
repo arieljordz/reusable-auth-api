@@ -5,6 +5,7 @@ using ReusableAuth.Application.Common.Models;
 using ReusableAuth.Application.Common.Options;
 using ReusableAuth.Application.Features.Authentication;
 using ReusableAuth.Application.Features.Authentication.Commands;
+using ReusableAuth.Domain.Constants;
 using ReusableAuth.Domain.Entities;
 using ReusableAuth.Domain.Enums;
 using ReusableAuth.UnitTests.TestDoubles;
@@ -20,12 +21,14 @@ public sealed class LoginCommandHandlerTests
     private readonly FakeSessionRepository _sessions = new();
     private readonly FakeCookieService _cookies = new();
     private readonly AccountOptions _options = new();
+    private readonly RecordingAuditLog _audit = new();
 
     private LoginCommandHandler CreateHandler() => new(
         _identity,
         _sessions,
         _cookies,
         new FakeRequestContext { IpAddress = "198.51.100.4", UserAgent = "Tests/1.0" },
+        _audit,
         new FixedTimeProvider(Now),
         Options.Create(_options),
         NullLogger<LoginCommandHandler>.Instance);
@@ -93,6 +96,53 @@ public sealed class LoginCommandHandlerTests
         Assert.Equal(session.Id, _cookies.Session?.Id);
         Assert.Equal(Now, _identity.LastLoginRecordedAt);
         Assert.Equal(new(account.Id, session.Id, session.ExpiresAtUtc), response);
+    }
+
+    [Fact]
+    public async Task UnknownAccount_IsAuditedWithoutUserOrTypedEmail()
+    {
+        _identity.CredentialResult = new CredentialCheckResult(CredentialCheckStatus.Invalid, null);
+
+        await Assert.ThrowsAsync<UnauthorizedException>(() => CreateHandler().Handle(Command(), TestContext.Current.CancellationToken));
+
+        var entry = Assert.Single(_audit.Entries);
+        Assert.Equal(AuditEvents.LoginFailed, entry.EventType);
+        Assert.False(entry.Succeeded);
+        Assert.Null(entry.UserId);
+        Assert.Equal("unknown_account", entry.Details!["reason"]);
+        Assert.DoesNotContain(entry.Details.Values, value => value!.Contains("ada@example.test") || value.Contains("Passw0rd"));
+    }
+
+    [Fact]
+    public async Task FailureThatStartsLockout_IsAuditedAsFailureAndLockout()
+    {
+        var accountId = Guid.NewGuid();
+        _identity.CredentialResult = new CredentialCheckResult(CredentialCheckStatus.Invalid, null, accountId, LockoutStarted: true);
+
+        var exception = await Assert.ThrowsAsync<UnauthorizedException>(
+            () => CreateHandler().Handle(Command(), TestContext.Current.CancellationToken));
+
+        // The caller still sees the generic message: the lockout is only in the audit trail.
+        Assert.Equal(AuthMessages.InvalidCredentials, exception.Message);
+        Assert.Collection(
+            _audit.Entries,
+            failed => Assert.Equal((AuditEvents.LoginFailed, accountId, "invalid_credentials"), (failed.EventType, failed.UserId!.Value, failed.Details!["reason"])),
+            locked => Assert.Equal((AuditEvents.AccountLockedOut, accountId), (locked.EventType, locked.UserId!.Value)));
+    }
+
+    [Fact]
+    public async Task SuccessfulLogin_IsAuditedWithTheSession()
+    {
+        var account = Account();
+        _identity.CredentialResult = new CredentialCheckResult(CredentialCheckStatus.Valid, account);
+
+        var response = await CreateHandler().Handle(Command(), TestContext.Current.CancellationToken);
+
+        var entry = Assert.Single(_audit.Entries);
+        Assert.Equal(AuditEvents.LoginSucceeded, entry.EventType);
+        Assert.True(entry.Succeeded);
+        Assert.Equal(account.Id, entry.UserId);
+        Assert.Equal(response.SessionId.ToString(), entry.TargetId);
     }
 
     private sealed class FakeIdentityService : IIdentityService

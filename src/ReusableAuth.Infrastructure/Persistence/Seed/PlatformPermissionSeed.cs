@@ -27,6 +27,7 @@ internal static class PlatformPermissionSeed
         ("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000c", PlatformPermissions.ClientsCreate, "Register client applications."),
         ("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000d", PlatformPermissions.ClientsUpdate, "Change client applications, their status and secrets."),
         ("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000e", PlatformPermissions.ClientsDelete, "Delete client applications with their tokens and permissions."),
+        ("6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a000f", PlatformPermissions.AuditLogsView, "Read the audit trail of security events."),
     ];
 
     /// <summary>Anonymous objects, because the entity only has private setters.</summary>

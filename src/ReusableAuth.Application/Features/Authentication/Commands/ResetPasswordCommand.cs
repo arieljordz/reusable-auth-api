@@ -1,7 +1,9 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using ReusableAuth.Application.Common.Exceptions;
 using ReusableAuth.Application.Common.Interfaces;
 using ReusableAuth.Application.Common.Models;
+using ReusableAuth.Domain.Constants;
 using ReusableAuth.Domain.Enums;
 
 namespace ReusableAuth.Application.Features.Authentication.Commands;
@@ -13,6 +15,7 @@ namespace ReusableAuth.Application.Features.Authentication.Commands;
 public sealed record ResetPasswordCommand(Guid UserId, string Token, string NewPassword) : ICommand;
 
 internal sealed class ResetPasswordCommandHandler(
+    IAuditLog auditLog,
     IIdentityService identityService,
     ISessionRepository sessions,
     TimeProvider timeProvider,
@@ -32,6 +35,13 @@ internal sealed class ResetPasswordCommandHandler(
             if (result.Errors.Any(e => e.Code == IIdentityService.InvalidTokenCode))
             {
                 logger.LogWarning("Password reset failed for user {UserId}: invalid token.", user.Id);
+                await auditLog.RecordAsync(
+                    new AuditEntry(AuditEvents.PasswordReset, Succeeded: false)
+                    {
+                        UserId = user.Id,
+                        Details = new Dictionary<string, string?> { ["reason"] = "invalid_token" },
+                    },
+                    cancellationToken);
                 throw ValidationException.For("token", AuthMessages.InvalidResetLink);
             }
 
@@ -42,6 +52,13 @@ internal sealed class ResetPasswordCommandHandler(
             user.Id, SessionRevocationReason.PasswordReset, timeProvider.GetUtcNow(), exceptSessionId: null, cancellationToken);
 
         logger.LogInformation("Password reset for user {UserId}; {Count} session(s) revoked.", user.Id, revoked);
+        await auditLog.RecordAsync(
+            new AuditEntry(AuditEvents.PasswordReset)
+            {
+                UserId = user.Id,
+                Details = new Dictionary<string, string?> { ["sessionsRevoked"] = revoked.ToString(CultureInfo.InvariantCulture) },
+            },
+            cancellationToken);
         return Unit.Value;
     }
 }

@@ -1,9 +1,11 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Server;
+using ReusableAuth.Infrastructure.Security;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace ReusableAuth.Infrastructure.OpenIddict;
@@ -16,10 +18,14 @@ namespace ReusableAuth.Infrastructure.OpenIddict;
 internal sealed class ConfigureOpenIddictServerOptions(
     IOptions<OpenIddictServerSettings> settings,
     IHostEnvironment environment,
-    TimeProvider timeProvider) : IConfigureOptions<OpenIddictServerOptions>
+    TimeProvider timeProvider,
+    ILogger<ConfigureOpenIddictServerOptions> logger) : IConfigureOptions<OpenIddictServerOptions>
 {
     private const string DevelopmentSigningSubject = "ReusableAuth Development Signing";
     private const string DevelopmentEncryptionSubject = "ReusableAuth Development Encryption";
+
+    /// <summary>How long before expiry a certificate is reported at startup.</summary>
+    internal static readonly TimeSpan ExpiryWarning = TimeSpan.FromDays(30);
 
     public void Configure(OpenIddictServerOptions options)
     {
@@ -38,14 +44,14 @@ internal sealed class ConfigureOpenIddictServerOptions(
         switch (server.KeySource)
         {
             case SigningKeySource.Certificates:
-                foreach (var certificate in server.SigningCertificates)
+                foreach (var certificate in LoadUsable(server.SigningCertificates, "signing"))
                 {
-                    options.SigningCredentials.Add(SigningCredentialsFor(LoadCertificate(certificate)));
+                    options.SigningCredentials.Add(SigningCredentialsFor(certificate));
                 }
 
-                foreach (var certificate in server.EncryptionCertificates)
+                foreach (var certificate in LoadUsable(server.EncryptionCertificates, "encryption"))
                 {
-                    options.EncryptionCredentials.Add(EncryptingCredentialsFor(LoadCertificate(certificate)));
+                    options.EncryptionCredentials.Add(EncryptingCredentialsFor(certificate));
                 }
 
                 break;
@@ -75,42 +81,51 @@ internal sealed class ConfigureOpenIddictServerOptions(
     private static EncryptingCredentials EncryptingCredentialsFor(X509Certificate2 certificate) =>
         new(new X509SecurityKey(certificate), SecurityAlgorithms.RsaOAEP, SecurityAlgorithms.Aes256CbcHmacSha512);
 
-    private static X509KeyStorageFlags KeyStorageFlags =>
-        OperatingSystem.IsMacOS() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet;
-
-    private X509Certificate2 LoadCertificate(CertificateSettings settings)
+    /// <summary>
+    /// Loads the configured certificates for key rotation. Expired ones are skipped with a warning, so an old certificate
+    /// left in configuration does not stop the server. One that is not valid yet is kept: OpenIddict publishes it (signing
+    /// keys appear in the JWKS document) but uses a currently valid one until it starts, so clients learn the new key
+    /// before it signs anything. At least one must be valid now.
+    /// </summary>
+    private List<X509Certificate2> LoadUsable(IEnumerable<CertificateSettings> configured, string purpose)
     {
-        X509Certificate2 certificate;
-        if (!string.IsNullOrWhiteSpace(settings.Path))
-        {
-            var path = Path.Combine(environment.ContentRootPath, settings.Path);
-            certificate = X509CertificateLoader.LoadPkcs12FromFile(path, settings.Password, KeyStorageFlags);
-        }
-        else
-        {
-            using var store = new X509Store(StoreName.My, settings.StoreLocation);
-            store.Open(OpenFlags.ReadOnly);
-            certificate = store.Certificates
-                    .Find(X509FindType.FindByThumbprint, settings.Thumbprint!, validOnly: false)
-                    .OfType<X509Certificate2>()
-                    .SingleOrDefault()
-                ?? throw new InvalidOperationException(
-                    $"Certificate {settings.Thumbprint} was not found in {settings.StoreLocation}/My.");
-        }
-
-        if (!certificate.HasPrivateKey || certificate.GetRSAPrivateKey() is null)
-        {
-            throw new InvalidOperationException($"Certificate {certificate.Thumbprint} must contain an RSA private key.");
-        }
-
         var now = timeProvider.GetUtcNow();
-        if (certificate.NotAfter.ToUniversalTime() <= now || certificate.NotBefore.ToUniversalTime() > now)
+        var usable = new List<X509Certificate2>();
+
+        foreach (var settings in configured)
+        {
+            var certificate = CertificateLoader.Load(settings, environment.ContentRootPath);
+            if (certificate.IsExpired(now))
+            {
+                logger.LogWarning(
+                    "The {Purpose} certificate {Thumbprint} expired on {NotAfter:u} and is ignored. Remove it from OpenIddict:Server.",
+                    purpose, certificate.Thumbprint, certificate.NotAfter.ToUniversalTime());
+                continue;
+            }
+
+            if (certificate.IsNotYetValid(now))
+            {
+                logger.LogInformation(
+                    "The {Purpose} certificate {Thumbprint} becomes valid on {NotBefore:u}; it takes over from then.",
+                    purpose, certificate.Thumbprint, certificate.NotBefore.ToUniversalTime());
+            }
+            else if (certificate.NotAfter.ToUniversalTime() <= now.Add(ExpiryWarning))
+            {
+                logger.LogWarning(
+                    "The {Purpose} certificate {Thumbprint} expires on {NotAfter:u}. Add its replacement now (see docs/SECURITY.md).",
+                    purpose, certificate.Thumbprint, certificate.NotAfter.ToUniversalTime());
+            }
+
+            usable.Add(certificate);
+        }
+
+        if (!usable.Exists(certificate => !certificate.IsNotYetValid(now)))
         {
             throw new InvalidOperationException(
-                $"Certificate {certificate.Thumbprint} is not currently valid ({certificate.NotBefore:u} - {certificate.NotAfter:u}).");
+                $"No {purpose} certificate in OpenIddict:Server is currently valid. Configure one that is valid now.");
         }
 
-        return certificate;
+        return usable;
     }
 
     private X509Certificate2 LoadOrCreateDevelopmentCertificate(string path, string subject, X509KeyUsageFlags usage)
@@ -118,7 +133,7 @@ internal sealed class ConfigureOpenIddictServerOptions(
         var now = timeProvider.GetUtcNow();
         if (File.Exists(path))
         {
-            var existing = X509CertificateLoader.LoadPkcs12FromFile(path, password: null, KeyStorageFlags);
+            var existing = CertificateLoader.LoadUnprotectedPfx(path);
             if (existing.NotAfter.ToUniversalTime() > now.AddDays(7))
             {
                 return existing;
@@ -133,6 +148,6 @@ internal sealed class ConfigureOpenIddictServerOptions(
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, created.Export(X509ContentType.Pfx));
 
-        return X509CertificateLoader.LoadPkcs12FromFile(path, password: null, KeyStorageFlags);
+        return CertificateLoader.LoadUnprotectedPfx(path);
     }
 }

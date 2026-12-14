@@ -38,6 +38,7 @@ public sealed class OidcAuthorizationService(
     IOpenIddictScopeManager scopeManager,
     ISessionRepository sessions,
     IPermissionService permissionService,
+    IAuditLog auditLog,
     TimeProvider timeProvider)
 {
     private const string AccountUnavailable = "The account is not allowed to sign in.";
@@ -52,6 +53,7 @@ public sealed class OidcAuthorizationService(
         var user = await userManager.FindByIdAsync(signedIn.UserId.ToString());
         if (user is null || !CanUseAccount(user))
         {
+            await auditLog.RecordAsync(ClientSignIn(signedIn.UserId, request.ClientId, "account_unavailable"), cancellationToken);
             return new OidcOutcome.Rejected(Errors.AccessDenied, AccountUnavailable);
         }
 
@@ -75,6 +77,7 @@ public sealed class OidcAuthorizationService(
 
         if (consentType == ConsentTypes.External && !hasConsent)
         {
+            await auditLog.RecordAsync(ClientSignIn(user.Id, request.ClientId, "not_authorized_for_client"), cancellationToken);
             return new OidcOutcome.Rejected(Errors.ConsentRequired, "This account is not allowed to use this application.");
         }
 
@@ -100,10 +103,39 @@ public sealed class OidcAuthorizationService(
             // ad-hoc authorization, so refresh token reuse revokes that sign-in's tokens only, not the consent.
             await authorizationManager.CreateAsync(
                 identity, subject, applicationId, AuthorizationTypes.Permanent, scopes, cancellationToken);
+            await auditLog.RecordAsync(
+                new AuditEntry(AuditEvents.ConsentGranted)
+                {
+                    UserId = user.Id,
+                    ClientId = request.ClientId,
+                    Details = new Dictionary<string, string?> { ["scopes"] = string.Join(' ', scopes) },
+                },
+                cancellationToken);
         }
+
+        await auditLog.RecordAsync(
+            ClientSignIn(user.Id, request.ClientId, failure: null) with
+            {
+                TargetType = AuditTargets.Session,
+                TargetId = signedIn.SessionId.ToString(),
+                Details = new Dictionary<string, string?> { ["scopes"] = string.Join(' ', scopes) },
+            },
+            cancellationToken);
 
         return new OidcOutcome.SignIn(new ClaimsPrincipal(identity));
     }
+
+    /// <summary>The user declined the consent page.</summary>
+    public Task RecordConsentDeniedAsync(string? clientId, Guid? userId, CancellationToken cancellationToken) =>
+        auditLog.RecordAsync(new AuditEntry(AuditEvents.ConsentDenied, Succeeded: false) { UserId = userId, ClientId = clientId }, cancellationToken);
+
+    private static AuditEntry ClientSignIn(Guid userId, string? clientId, string? failure) =>
+        new(AuditEvents.ClientSignIn, Succeeded: failure is null)
+        {
+            UserId = userId,
+            ClientId = clientId,
+            Details = failure is null ? null : new Dictionary<string, string?> { ["reason"] = failure },
+        };
 
     /// <summary>
     /// Token endpoint. For codes and refresh tokens, <paramref name="redeemed"/> is the principal OpenIddict extracted
@@ -213,6 +245,14 @@ public sealed class OidcAuthorizationService(
         identity.SetScopes(request.GetScopes());
         identity.SetResources(await ListResourcesAsync(identity.GetScopes(), cancellationToken));
         identity.SetDestinations(static _ => [Destinations.AccessToken]);
+
+        await auditLog.RecordAsync(
+            new AuditEntry(AuditEvents.ClientCredentialsIssued)
+            {
+                ClientId = request.ClientId,
+                Details = new Dictionary<string, string?> { ["scopes"] = string.Join(' ', identity.GetScopes()) },
+            },
+            cancellationToken);
 
         return new OidcOutcome.SignIn(new ClaimsPrincipal(identity));
     }

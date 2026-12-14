@@ -46,8 +46,8 @@ public sealed class ApiFoundationTests(ReusableAuthApiFactory factory)
     [Fact]
     public void Production_RefusesToStartWithGeneratedSigningKeys()
     {
-        // The shared factory configures in-memory ("Ephemeral") keys, which only Development accepts.
-        using var productionFactory = factory.WithWebHostBuilder(builder => builder.UseEnvironment("Production"));
+        // Everything else is configured for production; only the generated ("Ephemeral") keys are wrong.
+        using var productionFactory = factory.AsProduction(new Dictionary<string, string?> { ["OpenIddict:Server:KeySource"] = "Ephemeral" });
 
         var exception = Assert.ThrowsAny<Exception>(() => productionFactory.CreateClient());
 

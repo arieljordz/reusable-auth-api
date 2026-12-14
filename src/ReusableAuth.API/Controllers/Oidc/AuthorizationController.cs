@@ -73,7 +73,12 @@ public sealed class AuthorizationController(OidcAuthorizationService oidc, ISend
     [HttpPost("~/connect/authorize")]
     [FormValueRequired("submit.Deny")]
     [ValidateAntiForgeryToken]
-    public IActionResult Deny() => ProtocolError(Errors.AccessDenied, "The user denied the request.");
+    public async Task<IActionResult> Deny(CancellationToken cancellationToken)
+    {
+        var signedIn = await AuthenticateSessionAsync();
+        await oidc.RecordConsentDeniedAsync(GetRequest().ClientId, signedIn?.UserId, cancellationToken);
+        return ProtocolError(Errors.AccessDenied, "The user denied the request.");
+    }
 
     [HttpPost("~/connect/token")]
     [IgnoreAntiforgeryToken]

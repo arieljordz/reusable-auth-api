@@ -5,6 +5,7 @@ using ReusableAuth.Application.Common.Exceptions;
 using ReusableAuth.Application.Common.Interfaces;
 using ReusableAuth.Application.Common.Models;
 using ReusableAuth.Application.Features.Permissions.DTOs;
+using ReusableAuth.Domain.Constants;
 using ReusableAuth.Domain.Entities;
 
 namespace ReusableAuth.Application.Features.Permissions.Commands;
@@ -26,6 +27,7 @@ public sealed record GrantUserPermissionCommand(Guid UserId, Guid PermissionId) 
 public sealed record RevokeUserPermissionCommand(Guid UserId, Guid PermissionId) : ICommand;
 
 internal sealed class CreatePermissionCommandHandler(
+    IAuditLog auditLog,
     IPermissionRepository permissions,
     IClientDirectory clients,
     IRequestContext requestContext,
@@ -50,11 +52,13 @@ internal sealed class CreatePermissionCommandHandler(
 
         logger.LogInformation("User {ActorId} created permission {Permission} ({PermissionId}) for client {ClientId}.",
             requestContext.UserId, permission.Name, permission.Id, permission.ClientId);
+        await auditLog.RecordAsync(PermissionAudit.Entry(AuditEvents.PermissionCreated, permission), cancellationToken);
         return permission.Adapt<PermissionDto>(mapping);
     }
 }
 
 internal sealed class UpdatePermissionCommandHandler(
+    IAuditLog auditLog,
     IPermissionRepository permissions,
     IRequestContext requestContext,
     TypeAdapterConfig mapping,
@@ -81,11 +85,14 @@ internal sealed class UpdatePermissionCommandHandler(
 
         logger.LogInformation("User {ActorId} updated permission {PermissionId} of client {ClientId} ({PreviousName} -> {Permission}).",
             requestContext.UserId, permission.Id, permission.ClientId, previousName, permission.Name);
+        await auditLog.RecordAsync(
+            PermissionAudit.Entry(AuditEvents.PermissionUpdated, permission, ("previousName", previousName)), cancellationToken);
         return permission.Adapt<PermissionDto>(mapping);
     }
 }
 
 internal sealed class GrantRolePermissionCommandHandler(
+    IAuditLog auditLog,
     IRoleService roles,
     IPermissionRepository permissions,
     AdministrationGuard guard,
@@ -102,6 +109,9 @@ internal sealed class GrantRolePermissionCommandHandler(
         {
             logger.LogInformation("User {ActorId} granted permission {Permission} ({PermissionId}) to role {Role}.",
                 requestContext.UserId, permission.Name, permission.Id, role.Name);
+            await auditLog.RecordAsync(
+                PermissionAudit.Entry(AuditEvents.PermissionGranted, permission, ("role", role.Name), ("roleId", role.Id.ToString())),
+                cancellationToken);
         }
 
         return granted;
@@ -109,6 +119,7 @@ internal sealed class GrantRolePermissionCommandHandler(
 }
 
 internal sealed class RevokeRolePermissionCommandHandler(
+    IAuditLog auditLog,
     IRoleService roles,
     IPermissionRepository permissions,
     AdministrationGuard guard,
@@ -127,11 +138,15 @@ internal sealed class RevokeRolePermissionCommandHandler(
 
         logger.LogInformation("User {ActorId} revoked permission {Permission} ({PermissionId}) from role {Role}.",
             requestContext.UserId, permission.Name, permission.Id, role.Name);
+        await auditLog.RecordAsync(
+            PermissionAudit.Entry(AuditEvents.PermissionRevoked, permission, ("role", role.Name), ("roleId", role.Id.ToString())),
+            cancellationToken);
         return Unit.Value;
     }
 }
 
 internal sealed class GrantUserPermissionCommandHandler(
+    IAuditLog auditLog,
     IIdentityService identityService,
     IPermissionRepository permissions,
     AdministrationGuard guard,
@@ -148,6 +163,8 @@ internal sealed class GrantUserPermissionCommandHandler(
         {
             logger.LogInformation("User {ActorId} granted permission {Permission} ({PermissionId}) to user {UserId}.",
                 requestContext.UserId, permission.Name, permission.Id, request.UserId);
+            await auditLog.RecordAsync(
+                PermissionAudit.Entry(AuditEvents.PermissionGranted, permission) with { UserId = request.UserId }, cancellationToken);
         }
 
         return granted;
@@ -155,6 +172,7 @@ internal sealed class GrantUserPermissionCommandHandler(
 }
 
 internal sealed class RevokeUserPermissionCommandHandler(
+    IAuditLog auditLog,
     IIdentityService identityService,
     IPermissionRepository permissions,
     AdministrationGuard guard,
@@ -173,8 +191,22 @@ internal sealed class RevokeUserPermissionCommandHandler(
 
         logger.LogInformation("User {ActorId} revoked permission {Permission} ({PermissionId}) from user {UserId}.",
             requestContext.UserId, permission.Name, permission.Id, request.UserId);
+        await auditLog.RecordAsync(
+            PermissionAudit.Entry(AuditEvents.PermissionRevoked, permission) with { UserId = request.UserId }, cancellationToken);
         return Unit.Value;
     }
+}
+
+internal static class PermissionAudit
+{
+    public static AuditEntry Entry(string eventType, Permission permission, params (string Key, string? Value)[] details) =>
+        new(eventType)
+        {
+            ClientId = permission.ClientId,
+            TargetType = AuditTargets.Permission,
+            TargetId = permission.Id.ToString(),
+            Details = details.Prepend((Key: "permission", Value: (string?)permission.Name)).ToDictionary(d => d.Key, d => d.Value),
+        };
 }
 
 internal static class RolePermissionLookup

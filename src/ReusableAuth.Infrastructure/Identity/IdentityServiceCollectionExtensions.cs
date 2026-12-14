@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using ReusableAuth.Infrastructure.Security;
 using ReusableAuth.Application.Common.Interfaces;
 using ReusableAuth.Application.Common.Options;
 using ReusableAuth.Infrastructure.Persistence.Context;
@@ -26,7 +27,7 @@ public static class IdentityServiceCollectionExtensions
 
     internal static IServiceCollection AddIdentityServices(this IServiceCollection services)
     {
-        services.AddDataProtection().SetApplicationName("ReusableAuth");
+        services.AddPersistedDataProtection();
 
         // Authentication schemes (the Identity cookies) are registered by the API host.
         services.AddIdentityCore<ApplicationUser>(ApplyDefaults)

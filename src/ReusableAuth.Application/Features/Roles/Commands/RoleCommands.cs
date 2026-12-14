@@ -24,6 +24,7 @@ public sealed record AddRoleMemberCommand(Guid RoleId, Guid UserId) : ICommand<b
 public sealed record RemoveRoleMemberCommand(Guid RoleId, Guid UserId) : ICommand;
 
 internal sealed class CreateRoleCommandHandler(
+    IAuditLog auditLog,
     IRoleService roles,
     IRequestContext requestContext,
     TypeAdapterConfig mapping,
@@ -37,11 +38,13 @@ internal sealed class CreateRoleCommandHandler(
         var role = await roles.FindAsync(roleId, cancellationToken)
             ?? throw new InvalidOperationException("The role was created but cannot be read back.");
         logger.LogInformation("User {ActorId} created role {Role} ({RoleId}).", requestContext.UserId, role.Name, role.Id);
+        await auditLog.RecordAsync(RoleAudit.Entry(AuditEvents.RoleCreated, role.Id, ("name", role.Name)), cancellationToken);
         return role.Adapt<RoleDto>(mapping);
     }
 }
 
 internal sealed class UpdateRoleCommandHandler(
+    IAuditLog auditLog,
     IRoleService roles,
     AdministrationGuard guard,
     IRequestContext requestContext,
@@ -59,21 +62,20 @@ internal sealed class UpdateRoleCommandHandler(
             throw new ConflictException(PermissionMessages.SystemRoleRename);
         }
 
-        var caller = await guard.CallerAsync(cancellationToken);
-        if (AdministrationRules.CanManageRole(caller, role.Name) is { } failure)
-        {
-            throw new ForbiddenAccessException(failure);
-        }
+        await guard.EnsureCanManageRoleAsync(role, cancellationToken);
 
         RoleErrors.ThrowIfFailed(await roles.UpdateAsync(role.Id, name, request.Description, cancellationToken));
 
         logger.LogInformation("User {ActorId} updated role {RoleId} ({PreviousName} -> {Role}).",
             requestContext.UserId, role.Id, role.Name, name);
+        await auditLog.RecordAsync(
+            RoleAudit.Entry(AuditEvents.RoleUpdated, role.Id, ("previousName", role.Name), ("name", name)), cancellationToken);
         return (await roles.FindAsync(role.Id, cancellationToken))!.Adapt<RoleDto>(mapping);
     }
 }
 
 internal sealed class DeleteRoleCommandHandler(
+    IAuditLog auditLog,
     IRoleService roles,
     IRequestContext requestContext,
     ILogger<DeleteRoleCommandHandler> logger) : ICommandHandler<DeleteRoleCommand>
@@ -95,11 +97,13 @@ internal sealed class DeleteRoleCommandHandler(
         }
 
         logger.LogInformation("User {ActorId} deleted role {Role} ({RoleId}).", requestContext.UserId, role.Name, role.Id);
+        await auditLog.RecordAsync(RoleAudit.Entry(AuditEvents.RoleDeleted, role.Id, ("name", role.Name)), cancellationToken);
         return Unit.Value;
     }
 }
 
 internal sealed class AddRoleMemberCommandHandler(
+    IAuditLog auditLog,
     IRoleService roles,
     IIdentityService identityService,
     AdministrationGuard guard,
@@ -115,6 +119,8 @@ internal sealed class AddRoleMemberCommandHandler(
         if (change == RoleMembershipChange.Done)
         {
             logger.LogInformation("User {ActorId} added user {UserId} to role {Role}.", requestContext.UserId, request.UserId, role.Name);
+            await auditLog.RecordAsync(
+                RoleAudit.Entry(AuditEvents.RoleMemberAdded, role.Id, ("role", role.Name)) with { UserId = request.UserId }, cancellationToken);
         }
 
         return change == RoleMembershipChange.Done;
@@ -122,6 +128,7 @@ internal sealed class AddRoleMemberCommandHandler(
 }
 
 internal sealed class RemoveRoleMemberCommandHandler(
+    IAuditLog auditLog,
     IRoleService roles,
     IIdentityService identityService,
     AdministrationGuard guard,
@@ -144,8 +151,21 @@ internal sealed class RemoveRoleMemberCommandHandler(
         }
 
         logger.LogInformation("User {ActorId} removed user {UserId} from role {Role}.", requestContext.UserId, request.UserId, role.Name);
+        await auditLog.RecordAsync(
+            RoleAudit.Entry(AuditEvents.RoleMemberRemoved, role.Id, ("role", role.Name)) with { UserId = request.UserId }, cancellationToken);
         return Unit.Value;
     }
+}
+
+internal static class RoleAudit
+{
+    public static AuditEntry Entry(string eventType, Guid roleId, params (string Key, string? Value)[] details) =>
+        new(eventType)
+        {
+            TargetType = AuditTargets.Role,
+            TargetId = roleId.ToString(),
+            Details = details.ToDictionary(d => d.Key, d => d.Value),
+        };
 }
 
 internal static class RoleMembership

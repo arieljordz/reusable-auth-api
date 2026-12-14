@@ -65,6 +65,7 @@ public static class AuthenticationExtensions
         // [Authorize(Policy = PlatformPermissions.X)] checks the permission against the database on each request.
         services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
         services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
+        services.AddSingleton<IAuthorizationMiddlewareResultHandler, AuditingAuthorizationResultHandler>();
 
         return services;
     }

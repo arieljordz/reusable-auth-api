@@ -8,7 +8,7 @@ and are applied automatically; migrations live in `Persistence/Migrations`.
 **Current schema:** ASP.NET Core Identity tables (migration `InitialIdentity`), `UserSessions`
 (migration `AddUserSessions`) and the OpenIddict tables (migration `AddOpenIddict`, Guid keys, mapped by
 `modelBuilder.UseOpenIddict<Guid>()`) and `Permissions` / `RolePermissions` / `UserPermissions` (migration
-`AddPermissions`). `AuditLogs` follows in Phase 7.
+`AddPermissions`), and `AuditLogs` and `DataProtectionKeys` (migration `AddAuditLogsAndDataProtection`).
 
 ## Conventions
 
@@ -53,6 +53,25 @@ erDiagram
     UserPermissions {
         uniqueidentifier UserId PK, FK
         uniqueidentifier PermissionId PK, FK
+    }
+    AuditLogs {
+        uniqueidentifier Id PK "time-ordered (v7)"
+        datetimeoffset OccurredAtUtc
+        nvarchar64 EventType
+        bit Succeeded
+        uniqueidentifier UserId "no FK"
+        uniqueidentifier ActorId "no FK"
+        nvarchar100 ClientId
+        nvarchar45 IpAddress
+        nvarchar256 UserAgent
+        nvarchar32 TargetType
+        nvarchar128 TargetId
+        nvarchar2000 Details "JSON"
+    }
+    DataProtectionKeys {
+        int Id PK
+        nvarchar FriendlyName
+        nvarchar Xml "encrypted outside Development"
     }
     OpenIddictApplications ||--o{ OpenIddictAuthorizations : "granted"
     OpenIddictApplications ||--o{ OpenIddictTokens : "issued to"
@@ -183,7 +202,7 @@ erDiagram
 | `AspNetRoleClaims` | Per-role claims | |
 | `AspNetUserLogins` | External login links | Reserved for future external providers. |
 | `AspNetUserTokens` | Identity-managed tokens | Used by Identity token providers (Phase 3). |
-| `UserSessions` | Identity provider sign-in sessions | One row per login. The cookie carries the id (`sid`); every request checks the row is not revoked or expired. `RevocationReason`: `Logout`, `RevokedByUser`, `PasswordChanged`, `PasswordReset`, `AccountDisabled`, `RevokedByAdministrator`. `ClientId` is reserved and not filled yet: sessions belong to the identity provider, and tokens link to them through the `sid` claim. Expired and revoked rows are kept for now (cleanup job planned with audit logging, Phase 7). |
+| `UserSessions` | Identity provider sign-in sessions | One row per login. The cookie carries the id (`sid`); every request checks the row is not revoked or expired. `RevocationReason`: `Logout`, `RevokedByUser`, `PasswordChanged`, `PasswordReset`, `AccountDisabled`, `RevokedByAdministrator`. `ClientId` is reserved and not filled yet: sessions belong to the identity provider, and tokens link to them through the `sid` claim. Rows are deleted by the maintenance job once they ended more than `Maintenance:EndedSessionRetention` ago (30 days by default). |
 | `OpenIddictApplications` | Registered client applications | Managed by OpenIddict, also for clients created through the client management API (there is no separate clients table). Secrets are stored hashed; redirect URIs, permissions and requirements as JSON. ReusableAuth keeps its own metadata in the `Properties` JSON: `reusableauth:status` (`Active`/`Disabled`), `reusableauth:managed_by` (`Api`/`Configuration`), `reusableauth:created_at` and `reusableauth:updated_at` (UTC, ISO 8601). Configured clients are created or updated at startup (`Database:SeedOnStartup`). |
 | `OpenIddictAuthorizations` | Grants of scopes from a user to a client | `Permanent` rows record consent; `AdHoc` rows group the tokens of one sign-in so reuse detection can revoke them together. |
 | `OpenIddictScopes` | Scopes with extra metadata | Seeded: `reusableauth.api`, whose resource `reusableauth-api` becomes the access token audience. Standard OIDC scopes need no row. |
@@ -191,6 +210,8 @@ erDiagram
 | `Permissions` | Platform and application permissions | `ClientId` NULL: a platform permission guarding the management API (seeded, read-only). Otherwise the client application the permission belongs to; the client id is not a foreign key because OpenIddict owns that table (deleting a client through the API deletes its permissions in the same transaction). |
 | `RolePermissions` | Permissions granted to roles | Composite PK `(RoleId, PermissionId)`. |
 | `UserPermissions` | Permissions granted to users directly | Composite PK `(UserId, PermissionId)`. Optional; most grants go through roles. |
+| `AuditLogs` | Security events (sign-ins, account changes, token reuse, refused access, administrative changes) | Append-only. `UserId` is the account concerned, `ActorId` the signed-in user who acted; neither is a foreign key, so the trail outlives deleted users, roles and clients. `Details` is a small JSON object of non-sensitive values; no passwords, tokens or secrets are ever stored. Deleted after `Maintenance:AuditLogRetention` (365 days by default). See [SECURITY.md](SECURITY.md#audit-logging-and-monitoring). |
+| `DataProtectionKeys` | ASP.NET Core Data Protection key ring | Managed by `PersistKeysToDbContext`, shared by every instance. `Xml` is encrypted with `DataProtection:Certificate` outside Development. Never delete rows by hand: cookies and emailed links protected with a removed key stop working. |
 | `__EFMigrationsHistory` | Applied migrations | Managed by EF Core. |
 
 ## Relationships and delete behavior
@@ -227,6 +248,10 @@ erDiagram
 | `IX_Permissions_ClientId_Name` | `Permissions` | `ClientId`, `Name` | yes (case-insensitive collation; NULLs compare equal, so platform names are unique too) | none |
 | `IX_RolePermissions_PermissionId` | `RolePermissions` | `PermissionId` | no | |
 | `IX_UserPermissions_PermissionId` | `UserPermissions` | `PermissionId` | no | |
+| `IX_AuditLogs_OccurredAtUtc` | `AuditLogs` | `OccurredAtUtc` | no | |
+| `IX_AuditLogs_UserId_OccurredAtUtc` | `AuditLogs` | `UserId`, `OccurredAtUtc` | no | |
+| `IX_AuditLogs_ActorId_OccurredAtUtc` | `AuditLogs` | `ActorId`, `OccurredAtUtc` | no | |
+| `IX_AuditLogs_EventType_OccurredAtUtc` | `AuditLogs` | `EventType`, `OccurredAtUtc` | no | |
 | `IX_OpenIddictApplications_ClientId` | `OpenIddictApplications` | `ClientId` | yes | `IS NOT NULL` |
 | `IX_OpenIddictAuthorizations_ApplicationId_Status_Subject_Type` | `OpenIddictAuthorizations` | `ApplicationId`, `Status`, `Subject`, `Type` | no | |
 | `IX_OpenIddictScopes_Name` | `OpenIddictScopes` | `Name` | yes | `IS NOT NULL` |
@@ -246,9 +271,9 @@ environment gets them from the migration itself. Ids are fixed:
 | Manager | `0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0003` |
 | User | `0f3b6a51-5d0e-4c55-9a3e-1b7c2a9e0004` |
 
-The fourteen platform permissions (`Persistence/Seed/PlatformPermissionSeed.cs`, ids `6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0001`
-to `...000e`; migrations `AddPermissions` and `AddClientPermissions`) are seeded the same way, and granted to the
-Admin role. SuperAdmin has no rows: it holds every platform
+The fifteen platform permissions (`Persistence/Seed/PlatformPermissionSeed.cs`, ids `6a1c3e7b-2f4d-4b8a-9c11-5e0d7f3a0001`
+to `...000f`; migrations `AddPermissions`, `AddClientPermissions` and `AddAuditLogsAndDataProtection`) are seeded the
+same way, and granted to the Admin role. SuperAdmin has no rows: it holds every platform
 permission implicitly. Adding a platform permission means a constant in `PlatformPermissions`, an entry in the seed
 and a migration.
 

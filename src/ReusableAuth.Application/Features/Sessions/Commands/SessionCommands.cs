@@ -1,7 +1,9 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using ReusableAuth.Application.Common.Exceptions;
 using ReusableAuth.Application.Common.Interfaces;
 using ReusableAuth.Application.Common.Models;
+using ReusableAuth.Domain.Constants;
 using ReusableAuth.Domain.Enums;
 
 namespace ReusableAuth.Application.Features.Sessions.Commands;
@@ -13,6 +15,7 @@ public sealed record RevokeSessionCommand(Guid SessionId) : ICommand;
 public sealed record RevokeOtherSessionsCommand : ICommand<int>;
 
 internal sealed class RevokeSessionCommandHandler(
+    IAuditLog auditLog,
     ISessionRepository sessions,
     IAuthenticationCookieService cookies,
     IRequestContext requestContext,
@@ -34,6 +37,9 @@ internal sealed class RevokeSessionCommandHandler(
         session.Revoke(SessionRevocationReason.RevokedByUser, now);
         await sessions.SaveChangesAsync(cancellationToken);
         logger.LogInformation("User {UserId} revoked session {SessionId}.", userId, session.Id);
+        await auditLog.RecordAsync(
+            new AuditEntry(AuditEvents.SessionRevoked) { UserId = userId, TargetType = AuditTargets.Session, TargetId = session.Id.ToString() },
+            cancellationToken);
 
         if (session.Id == requestContext.SessionId)
         {
@@ -45,6 +51,7 @@ internal sealed class RevokeSessionCommandHandler(
 }
 
 internal sealed class RevokeOtherSessionsCommandHandler(
+    IAuditLog auditLog,
     ISessionRepository sessions,
     IRequestContext requestContext,
     TimeProvider timeProvider,
@@ -57,6 +64,13 @@ internal sealed class RevokeOtherSessionsCommandHandler(
             userId, SessionRevocationReason.RevokedByUser, timeProvider.GetUtcNow(), requestContext.SessionId, cancellationToken);
 
         logger.LogInformation("User {UserId} revoked {Count} other session(s).", userId, revoked);
+        await auditLog.RecordAsync(
+            new AuditEntry(AuditEvents.SessionRevoked)
+            {
+                UserId = userId,
+                Details = new Dictionary<string, string?> { ["scope"] = "others", ["count"] = revoked.ToString(CultureInfo.InvariantCulture) },
+            },
+            cancellationToken);
         return revoked;
     }
 }

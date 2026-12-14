@@ -38,12 +38,16 @@ public static class PlatformPermissions
 
     public const string ClientsDelete = "Clients.Delete";
 
+    /// <summary>Read the audit trail. It contains IP addresses and user agents: personal data.</summary>
+    public const string AuditLogsView = "AuditLogs.View";
+
     public static IReadOnlyList<string> All { get; } =
     [
         UsersView,
         RolesView, RolesCreate, RolesUpdate, RolesDelete, RolesAssign,
         PermissionsView, PermissionsCreate, PermissionsUpdate, PermissionsAssign,
         ClientsView, ClientsCreate, ClientsUpdate, ClientsDelete,
+        AuditLogsView,
     ];
 
     private static readonly FrozenSet<string> Defined = All.ToFrozenSet(StringComparer.Ordinal);

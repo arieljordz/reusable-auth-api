@@ -14,6 +14,7 @@ namespace ReusableAuth.Application.Features.Authentication.Commands;
 public sealed record RegisterCommand(string Email, string Password, string? FirstName, string? LastName) : ICommand;
 
 internal sealed class RegisterCommandHandler(
+    IAuditLog auditLog,
     IIdentityService identityService,
     AccountNotifier notifier,
     ILogger<RegisterCommandHandler> logger) : ICommandHandler<RegisterCommand>
@@ -33,6 +34,13 @@ internal sealed class RegisterCommandHandler(
         if (existing is not null)
         {
             logger.LogInformation("Registration attempted for existing user {UserId}.", existing.Id);
+            await auditLog.RecordAsync(
+                new AuditEntry(AuditEvents.Registered, Succeeded: false)
+                {
+                    UserId = existing.Id,
+                    Details = new Dictionary<string, string?> { ["reason"] = "already_registered" },
+                },
+                cancellationToken);
             await notifier.SendAlreadyRegisteredAsync(existing, cancellationToken);
             return Unit.Value;
         }
@@ -52,6 +60,13 @@ internal sealed class RegisterCommandHandler(
         }
 
         logger.LogInformation("User {UserId} registered with role {Role}.", userId, SystemRoles.Default);
+        await auditLog.RecordAsync(
+            new AuditEntry(AuditEvents.Registered)
+            {
+                UserId = userId,
+                Details = new Dictionary<string, string?> { ["role"] = SystemRoles.Default },
+            },
+            cancellationToken);
 
         var created = await identityService.FindByIdAsync(userId, cancellationToken)
             ?? throw new InvalidOperationException($"User {userId} was not found right after creation.");

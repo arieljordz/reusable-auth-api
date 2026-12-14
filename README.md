@@ -8,9 +8,11 @@ through OAuth 2.0 / OpenID Connect instead of rebuilding login, registration, pa
 > 3 (authentication: registration, login with cookie sessions, email verification, forgot/reset/change password,
 > session management), 4 (OpenID Connect with OpenIddict: Authorization Code + PKCE, refresh token rotation with
 > reuse detection, client credentials, revocation, introspection, hosted login/consent/logout pages) and
-> 5 (roles, permissions, permission-based authorization and the first-administrator bootstrap) and 6 (client
-> application management API with generated secrets, enable/disable and revocation) are complete.
-> Audit logs, signing key storage for production and Docker are not implemented yet. See [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) for the endpoints. See [CLAUDE.md](CLAUDE.md) section 20 for the phase plan.
+> 5 (roles, permissions, permission-based authorization and the first-administrator bootstrap), 6 (client
+> application management API with generated secrets, enable/disable and revocation) and 7 (audit logging, signing key
+> rotation, data protection keys in the database, global rate limiting, security headers, maintenance job) are
+> complete. Docker and deployment come in Phase 8. See [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) for the
+> endpoints and [CLAUDE.md](CLAUDE.md) section 20 for the phase plan.
 
 ## Technology stack
 
@@ -52,9 +54,10 @@ Package versions are managed centrally in `Directory.Packages.props`; shared bui
 
 The API reads its connection string from `ConnectionStrings:DefaultConnection`. It refuses to start if the value is empty.
 
-- **Development:** `appsettings.Development.json` points to LocalDB (`(localdb)\MSSQLLocalDB`, database `ReusableAuth`)
-  with Windows authentication, so no secret is stored. To use another server, keep credentials out of source control
-  with user secrets:
+- **Development:** `appsettings.Development.json` points to the local SQL Server Express instance
+  `JORDZ-PC\SQLEXPRESS01` (database `ReusableAuth`) with Windows authentication (`Trusted_Connection=True`), so no
+  secret is stored. On another machine, change `Server` to your own instance (for example `(localdb)\MSSQLLocalDB`). A
+  server that needs a SQL login keeps its credentials out of source control, in user secrets:
 
   ```powershell
   dotnet user-secrets set "ConnectionStrings:DefaultConnection" "<connection string>" --project src/ReusableAuth.API
@@ -72,6 +75,7 @@ Outside Development these have no usable defaults and the API refuses to start u
 | `Account:EmailVerificationUrl`, `Account:PasswordResetUrl` | Front-end pages that receive `userId` and `token` from email links (absolute HTTPS URLs). |
 | `Email:FromAddress`, `Email:Smtp:Host` (plus `Port`, `Security`, `Username`, `Password`) | SMTP delivery. Keep the password in secrets or environment variables. |
 | `OpenIddict:Server:SigningCertificates`, `OpenIddict:Server:EncryptionCertificates` | RSA certificates for tokens: PFX `Path` + `Password` (from secrets), or `Thumbprint` in the certificate store. See [docs/SECURITY.md](docs/SECURITY.md#oauth-20--openid-connect) for rotation. |
+| `DataProtection:Certificate` | RSA certificate that encrypts the data protection keys stored in the database (PFX `Path` + `Password` from secrets, or `Thumbprint`). See [docs/SECURITY.md](docs/SECURITY.md#data-protection-keys). |
 | `OpenIddict:Server:Issuer` | Recommended: the public HTTPS URL of the identity provider. |
 | `OpenIddict:Clients:<client-id>` | Client applications to register at startup (type, consent, grant types, exact redirect URIs, scopes). Confidential secrets: `OpenIddict__Clients__<client-id>__ClientSecret`. |
 | `Cors:AllowedOrigins` | Extra browser origins allowed to call the token, userinfo and revocation endpoints. The origins of registered public clients' redirect URIs are allowed automatically. |
@@ -79,7 +83,8 @@ Outside Development these have no usable defaults and the API refuses to start u
 
 In Development, emails are written as `.eml` files to `src/ReusableAuth.API/App_Data/emails` instead of being sent;
 open them to follow verification and reset links. Token signing keys are generated once into
-`src/ReusableAuth.API/App_Data/keys` (gitignored; delete the folder to get new keys), and two clients are registered:
+`src/ReusableAuth.API/App_Data/keys` (gitignored; delete the folder to get new keys), data protection keys are stored
+unencrypted in the database (a startup warning says so), and two clients are registered:
 `swagger-ui` (used by Swagger's **Authorize** button) and `sample-spa` (a public client with consent, redirect
 `http://localhost:5173/callback`, for trying a local single-page app).
 
@@ -150,6 +155,10 @@ Tests use Microsoft.Testing.Platform (opted in through `global.json`). Integrati
 | `/api/v1/...` | Management APIs. |
 | `https://localhost:7139/.well-known/openid-configuration` | OpenID Connect discovery; protocol endpoints are under `/connect`. |
 | `/account/login` | Hosted login page used by `/connect/authorize`. |
+
+Optional settings with safe defaults: `RateLimiting` (per-endpoint and global per-IP limits), `Maintenance` (hourly
+clean-up: audit retention 365 days, ended sessions 30 days, expired tokens) and `DataProtection:KeyLifetime` (90 days).
+Audit events can be read at `GET /api/v1/audit-logs` with the `AuditLogs.View` permission.
 
 ## Docker and production deployment
 

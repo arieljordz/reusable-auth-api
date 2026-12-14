@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.WebUtilities;
 using ReusableAuth.API.Configuration;
 using ReusableAuth.API.Extensions;
+using ReusableAuth.API.Middleware;
 using ReusableAuth.Application;
 using ReusableAuth.Application.Common.Models;
 using ReusableAuth.Infrastructure;
@@ -21,6 +22,9 @@ builder.Services
 var app = builder.Build();
 
 await app.Services.InitializeDatabaseAsync();
+
+// First, so the headers are on every response, error pages included.
+app.UseMiddleware<SecurityHeadersMiddleware>();
 
 app.UseExceptionHandler();
 

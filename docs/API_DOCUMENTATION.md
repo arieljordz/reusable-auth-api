@@ -84,6 +84,7 @@ with a `Retry-After` header), 500 (generic message only). See
 | PUT | `/api/v1/clients/{clientId}/status` | `Clients.Update` | | 200 |
 | POST | `/api/v1/clients/{clientId}/secret` | `Clients.Update` | | 200 |
 | DELETE | `/api/v1/clients/{clientId}` | `Clients.Delete` | | 200 |
+| GET | `/api/v1/audit-logs` | `AuditLogs.View` | | 200 (paged) |
 | GET | `/health` | anonymous | | 200 `Healthy` (plain text) |
 
 "session" means a session cookie or a bearer access token (see [Authentication](#authentication)). With a bearer
@@ -92,7 +93,8 @@ name (`Users.View`, ...) means a session whose user holds that platform permissi
 signed in) or 403. See [Roles and permissions](#roles-and-permissions).
 
 Rate limits are per client IP, fixed windows: **authentication** 10 requests/minute, **account-email** 5 requests per
-15 minutes, **token** 60 requests/minute (configurable under `RateLimiting`). Verification and reset emails are additionally limited to one per
+15 minutes, **token** 60 requests/minute, plus a **global** 300 requests/minute for every endpoint except `/health`
+(configurable under `RateLimiting`). Verification and reset emails are additionally limited to one per
 account every 2 minutes (`Account:EmailCooldown`); extra requests still get 202 but send nothing.
 
 ### POST /api/v1/auth/register
@@ -369,6 +371,50 @@ issued stay valid until they expire; disable and re-enable the client to revoke 
 
 Deletes the client together with its tokens, authorizations and application permissions (and those permissions'
 role and user grants), in one transaction.
+
+## Audit logs
+
+### GET /api/v1/audit-logs
+
+Security events, newest first (`AuditLogs.View`). Query parameters, all optional: `userId` (the account concerned),
+`actorId` (who acted), `eventType` (exact, for example `auth.login_failed`), `clientId`, `succeeded`, `from`
+(inclusive) and `to` (exclusive) as ISO 8601 times, `page`, `pageSize`. `to` must be later than `from` (400 otherwise).
+The event catalog is in [SECURITY.md](SECURITY.md#audit-logging-and-monitoring).
+
+```http
+GET /api/v1/audit-logs?userId=8f6c1a52-3d0e-4f7b-9a41-2c5e7d9b1f03&eventType=auth.login_failed&pageSize=20
+```
+
+```json
+{
+  "success": true,
+  "message": "Operation completed successfully.",
+  "data": {
+    "items": [
+      {
+        "id": "0193c4a2-7f10-7c3e-9b2a-5d4e6f708192",
+        "occurredAtUtc": "2026-12-14T09:21:05.412+00:00",
+        "eventType": "auth.login_failed",
+        "succeeded": false,
+        "userId": "8f6c1a52-3d0e-4f7b-9a41-2c5e7d9b1f03",
+        "actorId": null,
+        "clientId": null,
+        "ipAddress": "203.0.113.24",
+        "userAgent": "Mozilla/5.0 ...",
+        "targetType": null,
+        "targetId": null,
+        "details": { "reason": "invalid_credentials" }
+      }
+    ],
+    "page": 1,
+    "pageSize": 20,
+    "totalCount": 1
+  },
+  "errors": null
+}
+```
+
+Entries contain IP addresses and user agents (personal data). Nothing in them is a password, token or secret.
 
 ## OpenID Connect endpoints
 
