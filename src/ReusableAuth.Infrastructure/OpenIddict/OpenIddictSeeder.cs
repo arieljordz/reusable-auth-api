@@ -9,9 +9,10 @@ namespace ReusableAuth.Infrastructure.OpenIddict;
 public static class OpenIddictSeeder
 {
     /// <summary>
-    /// Creates or updates the management API scope and every client under "OpenIddict:Clients", so configuration is the
-    /// source of truth for those clients (marked as managed by configuration, read-only through the API). Clients that
-    /// are no longer configured are kept and handed over to the client management API.
+    /// Creates or updates the management API scope, the API scopes under "OpenIddict:ApiScopes" and every client under
+    /// "OpenIddict:Clients", so configuration is the source of truth for them (clients are marked as managed by
+    /// configuration, read-only through the API). Clients that are no longer configured are kept and handed over to the
+    /// client management API; API scopes that are no longer configured are deleted.
     /// </summary>
     public static async Task SeedOpenIddictAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -22,21 +23,52 @@ public static class OpenIddictSeeder
         var registrations = provider.GetRequiredService<IOptions<OidcClientRegistrationOptions>>().Value;
         var logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OpenIddictSeeder));
 
-        var apiScope = new OpenIddictScopeDescriptor
+        // The management API scope plus the configured scopes of other APIs, each mapped to its token audience.
+        var scopes = new List<OpenIddictScopeDescriptor>
         {
-            Name = OidcConstants.ApiScope,
-            DisplayName = "Use the ReusableAuth management API on your behalf",
-            Resources = { OidcConstants.ApiAudience },
+            new()
+            {
+                Name = OidcConstants.ApiScope,
+                DisplayName = "Use the ReusableAuth management API on your behalf",
+                Resources = { OidcConstants.ApiAudience },
+            },
         };
+        scopes.AddRange(registrations.ApiScopes.Select(apiScope => new OpenIddictScopeDescriptor
+        {
+            Name = apiScope.Key,
+            DisplayName = string.IsNullOrWhiteSpace(apiScope.Value.DisplayName) ? apiScope.Key : apiScope.Value.DisplayName,
+            Resources = { registrations.AudienceOf(apiScope.Key) },
+        }));
 
-        var existingScope = await scopeManager.FindByNameAsync(OidcConstants.ApiScope, cancellationToken);
-        if (existingScope is null)
+        foreach (var descriptor in scopes)
         {
-            await scopeManager.CreateAsync(apiScope, cancellationToken);
+            var existingScope = await scopeManager.FindByNameAsync(descriptor.Name!, cancellationToken);
+            if (existingScope is null)
+            {
+                await scopeManager.CreateAsync(descriptor, cancellationToken);
+            }
+            else
+            {
+                await scopeManager.UpdateAsync(existingScope, descriptor, cancellationToken);
+            }
         }
-        else
+
+        // Scopes exist only through configuration: one removed from it is deleted, so tokens can no longer be issued for it.
+        var configured = scopes.Select(descriptor => descriptor.Name).ToHashSet(StringComparer.Ordinal);
+        var stale = new List<object>();
+        await foreach (var existingScope in scopeManager.ListAsync(cancellationToken: cancellationToken))
         {
-            await scopeManager.UpdateAsync(existingScope, apiScope, cancellationToken);
+            if (!configured.Contains(await scopeManager.GetNameAsync(existingScope, cancellationToken) ?? string.Empty))
+            {
+                stale.Add(existingScope);
+            }
+        }
+
+        foreach (var existingScope in stale)
+        {
+            logger.LogInformation("Removing API scope {Scope}: it is no longer configured.",
+                await scopeManager.GetNameAsync(existingScope, cancellationToken));
+            await scopeManager.DeleteAsync(existingScope, cancellationToken);
         }
 
         var now = provider.GetRequiredService<TimeProvider>().GetUtcNow();

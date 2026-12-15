@@ -51,7 +51,7 @@ public interface IRoleService
 
     Task<RoleMembershipChange> AddMemberAsync(Guid roleId, Guid userId, CancellationToken cancellationToken);
 
-    /// <param name="keepLastMember">Refuse to remove the role's last member (atomically).</param>
+    /// <summary>Removes a user from a role. With <c>keepLastMember</c>, refuses (atomically) to remove the role's last member.</summary>
     Task<RoleMembershipChange> RemoveMemberAsync(
         Guid roleId,
         Guid userId,

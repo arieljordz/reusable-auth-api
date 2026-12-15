@@ -1,0 +1,6 @@
+<!-- The samples pin their own package versions instead of using the repository's central package management. -->
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>

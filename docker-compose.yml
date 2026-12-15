@@ -1,0 +1,74 @@
+# A production-like ReusableAuth on your machine: the API (HTTPS on https://localhost:8443), SQL Server and Mailpit, a
+# mail catcher whose inbox is at http://localhost:8025.
+#
+#   1. Copy .env.example to .env and set the passwords (.env is git-ignored).
+#   2. Create the certificates:  pwsh docker/generate-certificates.ps1 -Password <CERT_PASSWORD from .env>
+#   3. docker compose up --build
+#
+# The API runs in the "Docker" environment: production rules (real certificates, encrypted data protection keys, no
+# Swagger) with the non-secret settings of docker/appsettings.Docker.json. Secrets come only from .env. For a real
+# deployment, see "Production deployment" in README.md: use a managed SQL Server with a least-privilege login, real SMTP,
+# certificates from a secret store, and a TLS-terminating reverse proxy or load balancer.
+
+name: reusableauth
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: reusableauth-api:local
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    ports:
+      - "8443:8443"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Docker
+      ASPNETCORE_HTTPS_PORTS: "8443"
+      ASPNETCORE_Kestrel__Certificates__Default__Path: /app/certs/tls.pfx
+      ASPNETCORE_Kestrel__Certificates__Default__Password: ${CERT_PASSWORD:?Set CERT_PASSWORD in .env}
+      ConnectionStrings__DefaultConnection: >-
+        Server=sqlserver;Database=ReusableAuth;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env};Encrypt=True;TrustServerCertificate=True
+      OpenIddict__Server__SigningCertificates__0__Path: /app/certs/signing.pfx
+      OpenIddict__Server__SigningCertificates__0__Password: ${CERT_PASSWORD}
+      OpenIddict__Server__EncryptionCertificates__0__Path: /app/certs/encryption.pfx
+      OpenIddict__Server__EncryptionCertificates__0__Password: ${CERT_PASSWORD}
+      DataProtection__Certificate__Path: /app/certs/dataprotection.pfx
+      DataProtection__Certificate__Password: ${CERT_PASSWORD}
+      Bootstrap__SuperAdminEmail: ${BOOTSTRAP_SUPERADMIN_EMAIL:-}
+    volumes:
+      - ./docker/appsettings.Docker.json:/app/appsettings.Docker.json:ro
+      - ./docker/certs:/app/certs:ro
+    restart: unless-stopped
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
+    # Only on this machine, for SQL Server Management Studio or Azure Data Studio (server "localhost,14330").
+    ports:
+      - "127.0.0.1:14330:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -Q \"SELECT 1\" -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:latest
+    # Web inbox, only on this machine. SMTP (port 1025) stays inside the compose network.
+    ports:
+      - "127.0.0.1:8025:8025"
+    restart: unless-stopped
+
+volumes:
+  # The database survives "docker compose down"; "docker compose down --volumes" deletes it.
+  sqlserver-data:

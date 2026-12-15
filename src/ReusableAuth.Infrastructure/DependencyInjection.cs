@@ -31,6 +31,8 @@ public static class DependencyInjection
         services.AddOpenIddictServices();
         services.AddAuthorizationServices();
         services.AddAuditing();
+        services.AddHealthChecks().AddCheck<DatabaseHealthCheck>(
+            DatabaseHealthCheck.Name, tags: [DatabaseHealthCheck.ReadinessTag], timeout: TimeSpan.FromSeconds(5));
 
         return services;
     }

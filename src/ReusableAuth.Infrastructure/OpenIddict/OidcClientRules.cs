@@ -15,7 +15,10 @@ internal sealed class OidcClientRegistrationValidator : IValidateOptions<OidcCli
 {
     public ValidateOptionsResult Validate(string? name, OidcClientRegistrationOptions options)
     {
-        var errors = options.Clients.SelectMany(client => OidcClientRules.Validate(client.Key, client.Value)).ToList();
+        var apiScopes = options.ApiScopes.Keys.ToHashSet(StringComparer.Ordinal);
+        var errors = OidcClientRules.ValidateApiScopes(options)
+            .Concat(options.Clients.SelectMany(client => OidcClientRules.Validate(client.Key, client.Value, apiScopes)))
+            .ToList();
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }
 }
@@ -43,12 +46,44 @@ public static partial class OidcClientRules
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{2,99}$", RegexOptions.CultureInvariant)]
     private static partial Regex ClientIdPattern();
 
+    /// <summary>API scope names and audiences: lowercase identifiers such as "orders.api" or "orders-api".</summary>
+    [GeneratedRegex("^[a-z0-9][a-z0-9._:-]{2,99}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ApiScopePattern();
+
     /// <summary>Startup form: one message per problem, naming the client.</summary>
-    public static IReadOnlyList<string> Validate(string clientId, OidcClientDefinition client) =>
-        Check(clientId, client).Select(violation => $"Client '{clientId}': {violation.Message}").ToList();
+    public static IReadOnlyList<string> Validate(
+        string clientId, OidcClientDefinition client, IReadOnlySet<string>? apiScopes = null) =>
+        Check(clientId, client, apiScopes).Select(violation => $"Client '{clientId}': {violation.Message}").ToList();
+
+    /// <summary>Problems with the configured API scopes ("OpenIddict:ApiScopes").</summary>
+    public static IEnumerable<string> ValidateApiScopes(OidcClientRegistrationOptions options)
+    {
+        foreach (var scope in options.ApiScopes.Keys)
+        {
+            if (!ApiScopePattern().IsMatch(scope))
+            {
+                yield return $"API scope '{scope}': the name must be 3-100 lowercase letters, digits, '.', '_', ':' or '-'.";
+            }
+            else if (SupportedScopes.Contains(scope))
+            {
+                yield return $"API scope '{scope}': the name is reserved by ReusableAuth.";
+            }
+
+            var audience = options.AudienceOf(scope);
+            if (!ApiScopePattern().IsMatch(audience))
+            {
+                yield return $"API scope '{scope}': the audience must be 3-100 lowercase letters, digits, '.', '_', ':' or '-'.";
+            }
+            else if (audience == OidcConstants.ApiAudience)
+            {
+                yield return $"API scope '{scope}': the audience '{audience}' is reserved for the ReusableAuth management API.";
+            }
+        }
+    }
 
     /// <summary>Every problem with a registration, with the request field it concerns (camelCase).</summary>
-    public static IReadOnlyList<ClientRuleViolation> Check(string clientId, OidcClientDefinition client)
+    public static IReadOnlyList<ClientRuleViolation> Check(
+        string clientId, OidcClientDefinition client, IReadOnlySet<string>? apiScopes = null)
     {
         var errors = new List<ClientRuleViolation>();
         void Error(string field, string message) => errors.Add(new ClientRuleViolation(field, message));
@@ -108,7 +143,7 @@ public static partial class OidcClientRules
 
         foreach (var scope in client.Scopes)
         {
-            if (!SupportedScopes.Contains(scope))
+            if (!SupportedScopes.Contains(scope) && apiScopes?.Contains(scope) != true)
             {
                 Error(Fields.Scopes, $"Scope '{scope}' is not supported.");
             }

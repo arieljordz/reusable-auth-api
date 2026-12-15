@@ -488,3 +488,10 @@ $RECYCLE.BIN/
 
 # Development email pickup folder
 App_Data/
+
+# ReusableAuth: Docker certificates and sample build output
+docker/certs/
+samples/**/dist/
+samples/**/.angular/
+samples/**/.env.local
+samples/**/*.tsbuildinfo

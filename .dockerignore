@@ -1,0 +1,29 @@
+# Build context for docker/Dockerfile: only what the image needs, and never secrets.
+
+# Build output and IDE state
+**/bin/
+**/obj/
+**/TestResults/
+.vs/
+.vscode/
+.idea/
+*.user
+
+# Not part of the API image
+.git/
+tests/
+samples/
+docs/
+**/node_modules/
+
+# Secrets and local data: supplied at run time, never baked into an image
+.env
+.env.*
+**/*.pfx
+**/*.p12
+**/*.key
+**/*.pem
+docker/certs/
+**/App_Data/
+**/appsettings.*.local.json
+**/secrets.json

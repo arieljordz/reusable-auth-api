@@ -1,7 +1,7 @@
 # Security
 
-**Status:** covers Phases 1 to 7 (foundation, passwords, account flows and sessions, OAuth 2.0 / OpenID Connect,
-roles and permissions, client management, security and auditing). Deployment security follows in Phase 8.
+**Status:** covers Phases 1 to 8 (foundation, passwords, account flows and sessions, OAuth 2.0 / OpenID Connect,
+roles and permissions, client management, security and auditing, deployment).
 
 ## In place
 
@@ -11,7 +11,8 @@ roles and permissions, client management, security and auditing). Deployment sec
 - **No internal details in responses.** Unhandled exceptions return a generic 500 message; the exception is only logged
   server-side with the request trace id.
 - **Swagger is Development-only.** It is not mapped in other environments (covered by an integration test).
-- **HTTPS** redirection everywhere, HSTS outside Development.
+- **HTTPS** redirection everywhere except the `/health` probes (which orchestrators call over plain HTTP inside the
+  network), HSTS outside Development. OpenIddict additionally refuses protocol requests that are not HTTPS.
 - **Sensitive EF Core logging** can only be enabled in Development.
 - **Browser hardening headers** on every response: `X-Frame-Options: DENY` and CSP `frame-ancestors 'none'` (the
   login and consent pages cannot be framed for clickjacking), `Referrer-Policy: no-referrer` (URLs carrying
@@ -129,6 +130,9 @@ Implicit, hybrid and the password (ROPC) grant are not enabled, and integration 
 - The management API only accepts access tokens whose audience is `reusableauth-api` (scope `reusableauth.api`), and
   validates issuer, signature (RS256 only), lifetime and audience. Client credentials tokens identify a client, not a
   user, so user endpoints such as `/api/v1/users/me` answer 401 to them.
+- Your own APIs get their own audience: each scope under `OpenIddict:ApiScopes` maps to an audience, and a token carries
+  only the audiences of the scopes it was issued for. A token for one API is therefore rejected by every other API that
+  validates its audience, the management API included. Clients can only be registered with scopes that exist.
 - Introspection is limited to confidential clients, which only learn about tokens they presented or are the audience
   of; anything else is reported as `active: false`.
 
@@ -153,7 +157,8 @@ Implicit, hybrid and the password (ROPC) grant are not enabled, and integration 
   An integration test checks that a not-yet-valid key is published but not used, and that an expired one is dropped.
 - Set `OpenIddict:Server:Issuer` to the public HTTPS URL in production. Without it the issuer is taken from each
   request's host, which is wrong behind a proxy or with several host names.
-- The server only accepts HTTPS. Behind a TLS-terminating proxy, forwarded headers must be configured (Phase 8).
+- The server only accepts HTTPS. Behind a TLS-terminating proxy, enable `ReverseProxy` so the original HTTPS scheme is
+  honoured (see [Deployment security](#deployment-security)).
 
 **CORS**
 
@@ -217,8 +222,8 @@ Per-IP fixed windows (`RateLimiting` section): 10 requests/minute for register, 
 verify-email, reset-password and change-password; 5 per 15 minutes for the email-sending endpoints; 60 per minute for
 `/connect/token`. A global limit of 300 requests per minute per IP applies to every request on top of these (`/health`
 excluded), which covers the management API and the revocation, introspection, userinfo and discovery endpoints.
-Rejections return 429 with `Retry-After` and the standard envelope. Behind a reverse proxy, configure
-forwarded headers (Phase 8) so limits apply to the real client IP.
+Rejections return 429 with `Retry-After` and the standard envelope. Behind a reverse proxy, enable `ReverseProxy`
+(see [Deployment security](#deployment-security)) so limits apply to the real client IP.
 
 ## Audit logging and monitoring
 
@@ -281,13 +286,39 @@ Core Data Protection (application name `ReusableAuth`).
 - No back-channel or front-channel logout notifications to client applications.
 - No endpoints yet to disable or lock accounts (`PUT /api/v1/users/{id}/status`) or update profiles
   (`PUT /api/v1/users/me`).
-- Forwarded headers and deployment hardening (Phase 8). Until forwarded headers are configured, audit IP addresses
-  and per-IP rate limits behind a reverse proxy see the proxy's address.
+- No hosted pages for the links in verification and password reset emails (`Account:EmailVerificationUrl`,
+  `Account:PasswordResetUrl`): a front end must provide them and call `/api/v1/auth/verify-email` and
+  `/api/v1/auth/reset-password`. The Development defaults point at paths ReusableAuth does not serve.
+- Resource servers that validate access tokens locally (the usual case, and what the samples do) accept a token until
+  it expires, up to 15 minutes after logout or revocation; refresh tokens stop working at once. APIs that need
+  immediate revocation call `/connect/introspect`.
 - The audit log is append-only by design (no endpoint changes or deletes entries; only retention removes them), but it
   is not tamper-evident: anyone with write access to the database can alter it. Ship the application log to a
   separate store if you need an independent record.
 - Each audit event is one extra database insert on the request path.
 
-## To be documented
+## Deployment security
 
-- Deployment security (Phase 8)
+How to deploy is in [README.md](../README.md#production-deployment); these are the security properties to keep.
+
+- **Reverse proxy trust.** By default the API trusts no forwarding headers: the client IP and scheme are those of the
+  TCP connection. With `ReverseProxy:Enabled`, `X-Forwarded-For` and `X-Forwarded-Proto` are applied only when the
+  connection comes from an address in `KnownProxies` or a network in `KnownNetworks` (at least one is required, and
+  invalid entries stop startup); headers from anyone else are ignored, so a client cannot fake its IP (to dodge rate
+  limits or pollute the audit log) or claim HTTPS. `ForwardLimit` (default 1) is the number of proxies to unwind. The
+  proxy must replace client-supplied `X-Forwarded-*` headers. Integration tests cover a trusted proxy, an untrusted
+  sender and TLS termination.
+- **Container image.** Multi-stage build on the official .NET 10 images; the runtime image holds only the published
+  application, runs as the non-root `app` user, and listens on HTTP 8080 inside the container network. `.dockerignore`
+  keeps `.env` files, certificates, keys, `App_Data` and user secrets out of the build context, so they cannot end up in
+  an image layer. Rebuild regularly to pick up base image security patches.
+- **Secrets.** Nothing secret is in the image, `appsettings*.json` or `docker-compose.yml`: the compose file reads
+  passwords from a git-ignored `.env`, and certificates are mounted read-only from the git-ignored `docker/certs`. In
+  production use the platform's secret store. `docker/generate-certificates.ps1` creates self-signed certificates for
+  local use only.
+- **Network exposure.** Expose only the HTTPS port (or the proxy). In the compose setup, SQL Server and Mailpit listen
+  on `127.0.0.1` only. Health endpoints are anonymous and return only `Healthy` or `Unhealthy`, never details.
+- **Database account.** The API needs read and write access to its own database only; migrations need DDL rights and
+  should run with a separate login during deployment, not at application startup.
+- **Logging.** OpenIddict's per-request logs are at Warning outside Development, so token responses and protocol
+  parameters are not logged routinely.

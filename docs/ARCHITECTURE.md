@@ -273,3 +273,42 @@ Key material:
 | `IAuditLog`, `AuditEntry`, `IAuditLogReader`; audit calls in use cases and `AdministrationGuard`; `ListAuditLogsQuery` | Application |
 | `AuditLogWriter`, `AuditLogReader`, `TokenReuseAuditHandler`, `MaintenanceService`, certificate and data protection setup | Infrastructure `Services/`, `Repositories/`, `OpenIddict/`, `Security/` |
 | `AuditLogsController`, `AuditingAuthorizationResultHandler`, `SecurityHeadersMiddleware`, global rate limiter | API |
+
+## Deployment
+
+```text
+ Browser / mobile app ──HTTPS──┐                         ┌── Your APIs (resource servers)
+ Server-side app ──────HTTPS───┤                         │   validate JWTs locally with the JWKS,
+                               ▼                         │   check issuer, audience, RS256, lifetime
+                  Reverse proxy / load balancer          │
+                  (TLS termination, X-Forwarded-*)       │
+                               │ HTTP 8080               │
+                               ▼                         │
+                  ReusableAuth containers (n ≥ 1) ── discovery + JWKS ──┘
+                  stateless, non-root, /health/live, /health/ready
+                               │
+                               ▼
+                  SQL Server: users, roles, permissions, OpenIddict tokens and
+                  authorizations, sessions, audit log, data protection keys
+```
+
+Every instance reads all shared state from the database, so instances are interchangeable and need no sticky
+sessions: data protection keys (cookies, email tokens) are in the database, token signing certificates are the same
+files or store entries on every node, and the maintenance job is safe to run on several nodes (its deletes are
+idempotent).
+
+- **Forwarded headers** (`ReverseProxyExtensions`, API layer) run first in the pipeline, before anything that reads the
+  client IP or scheme: rate limiting, the audit log (`RequestContext`), HTTPS redirection and OpenIddict. Only proxies
+  listed in `ReverseProxy` are trusted.
+- **Health checks:** liveness has no checks; readiness runs `DatabaseHealthCheck` (Infrastructure), tagged `ready`.
+  Both are mapped in `Program.cs`, skip HTTPS redirection and rate limiting, and return only a status word.
+- **API scopes** (`OpenIddict:ApiScopes`, Infrastructure `OpenIddict/`): seeded as OpenIddict scopes whose resource
+  is the API's audience, registered with the server options (so discovery lists them and requests may use them), and
+  accepted by client validation (`OidcClientRules`). At token issuance the existing scope-to-resource lookup in
+  `OidcAuthorizationService` puts the audiences in `aud`.
+- **Container:** `docker/Dockerfile` (multi-stage, `aspnet` runtime image, `app` user, port 8080) and
+  `docker-compose.yml` (API, SQL Server, Mailpit) for a local production-like stack; the `Docker` environment adds
+  `docker/appsettings.Docker.json`.
+
+The samples in `samples/` sit outside the solution: they are separate applications that only speak OpenID Connect and
+JWT to ReusableAuth, as any integrating application would.

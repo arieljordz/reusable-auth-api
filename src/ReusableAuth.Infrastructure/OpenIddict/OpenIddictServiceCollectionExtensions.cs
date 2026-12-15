@@ -86,6 +86,11 @@ public static class OpenIddictServiceCollectionExtensions
             });
 
         services.AddSingleton<IConfigureOptions<OpenIddictServerOptions>, ConfigureOpenIddictServerOptions>();
+
+        // Configured API scopes are accepted in requests and listed in the discovery document.
+        services.AddOptions<OpenIddictServerOptions>()
+            .Configure<IOptions<OidcClientRegistrationOptions>>((options, registrations) =>
+                options.Scopes.UnionWith(registrations.Value.ApiScopes.Keys));
         services.AddScoped<OidcAuthorizationService>();
 
         return services;

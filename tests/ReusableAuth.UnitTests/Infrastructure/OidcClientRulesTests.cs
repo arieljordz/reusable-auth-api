@@ -96,6 +96,47 @@ public sealed class OidcClientRulesTests
     }
 
     [Fact]
+    public void ConfiguredApiScope_IsAccepted_ForServicesAndBrowserApps()
+    {
+        var apiScopes = new HashSet<string> { "orders.api" };
+        var service = Service();
+        service.Scopes.Add("orders.api");
+        var spa = Spa();
+        spa.Scopes.Add("orders.api");
+
+        Assert.Empty(OidcClientRules.Validate("orders.worker", service, apiScopes));
+        Assert.Empty(OidcClientRules.Validate("orders-app", spa, apiScopes));
+        Assert.Contains(OidcClientRules.Validate("orders.worker", service), error => error.Contains("'orders.api' is not supported"));
+    }
+
+    [Theory]
+    [InlineData("Orders", null, "the name must be")]
+    [InlineData("openid", null, "reserved by ReusableAuth")]
+    [InlineData(OidcConstants.PermissionsScope, null, "reserved by ReusableAuth")]
+    [InlineData("orders.api", "Orders API", "the audience must be")]
+    [InlineData("orders.api", OidcConstants.ApiAudience, "reserved for the ReusableAuth management API")]
+    public void InvalidApiScopes_AreReported(string scope, string? audience, string expected)
+    {
+        var options = new OidcClientRegistrationOptions();
+        options.ApiScopes[scope] = new OidcApiScopeDefinition { Audience = audience };
+
+        Assert.Contains(OidcClientRules.ValidateApiScopes(options), error => error.Contains(expected));
+    }
+
+    [Fact]
+    public void ApiScopes_MayShareAnAudience_WhichDefaultsToTheScopeName()
+    {
+        var options = new OidcClientRegistrationOptions();
+        options.ApiScopes["orders.read"] = new OidcApiScopeDefinition { Audience = "orders-api" };
+        options.ApiScopes["orders.write"] = new OidcApiScopeDefinition { Audience = "orders-api" };
+        options.ApiScopes["billing"] = new OidcApiScopeDefinition();
+
+        Assert.Empty(OidcClientRules.ValidateApiScopes(options));
+        Assert.Equal("orders-api", options.AudienceOf("orders.write"));
+        Assert.Equal("billing", options.AudienceOf("billing"));
+    }
+
+    [Fact]
     public void RefreshTokensAndOfflineAccess_GoTogether()
     {
         var withoutScope = Spa();

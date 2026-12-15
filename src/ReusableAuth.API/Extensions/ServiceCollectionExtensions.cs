@@ -36,6 +36,7 @@ public static class ServiceCollectionExtensions
         services.AddProblemDetails();
         services.AddExceptionHandler<GlobalExceptionHandler>();
 
+        services.AddReverseProxySupport();
         services.AddApiAuthentication();
         services.AddApiRateLimiting();
         services.AddProtocolCors();

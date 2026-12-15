@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using OpenIddict.Abstractions;
 using OpenIddict.EntityFrameworkCore.Models;
 using ReusableAuth.Application.Common.Exceptions;
@@ -24,6 +25,7 @@ internal sealed class ClientService(
     IOpenIddictTokenManager tokens,
     ApplicationDbContext db,
     ClientDirectory directory,
+    IOptions<OidcClientRegistrationOptions> registrations,
     TimeProvider timeProvider) : IClientService
 {
     private const int SecretBytes = 32;
@@ -34,7 +36,8 @@ internal sealed class ClientService(
         var placeholderSecret = clientType == ClientType.Confidential ? new string('x', OidcClientRules.MinimumSecretLength) : null;
         return
         [
-            .. OidcClientRules.Check(clientId, ToDefinition(clientType, settings, placeholderSecret))
+            .. OidcClientRules.Check(
+                    clientId, ToDefinition(clientType, settings, placeholderSecret), registrations.Value.ApiScopes.Keys.ToHashSet())
                 .Select(violation => new ApiError(violation.Field, violation.Message)),
         ];
     }

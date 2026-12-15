@@ -205,7 +205,7 @@ erDiagram
 | `UserSessions` | Identity provider sign-in sessions | One row per login. The cookie carries the id (`sid`); every request checks the row is not revoked or expired. `RevocationReason`: `Logout`, `RevokedByUser`, `PasswordChanged`, `PasswordReset`, `AccountDisabled`, `RevokedByAdministrator`. `ClientId` is reserved and not filled yet: sessions belong to the identity provider, and tokens link to them through the `sid` claim. Rows are deleted by the maintenance job once they ended more than `Maintenance:EndedSessionRetention` ago (30 days by default). |
 | `OpenIddictApplications` | Registered client applications | Managed by OpenIddict, also for clients created through the client management API (there is no separate clients table). Secrets are stored hashed; redirect URIs, permissions and requirements as JSON. ReusableAuth keeps its own metadata in the `Properties` JSON: `reusableauth:status` (`Active`/`Disabled`), `reusableauth:managed_by` (`Api`/`Configuration`), `reusableauth:created_at` and `reusableauth:updated_at` (UTC, ISO 8601). Configured clients are created or updated at startup (`Database:SeedOnStartup`). |
 | `OpenIddictAuthorizations` | Grants of scopes from a user to a client | `Permanent` rows record consent; `AdHoc` rows group the tokens of one sign-in so reuse detection can revoke them together. |
-| `OpenIddictScopes` | Scopes with extra metadata | Seeded: `reusableauth.api`, whose resource `reusableauth-api` becomes the access token audience. Standard OIDC scopes need no row. |
+| `OpenIddictScopes` | Scopes with extra metadata | Seeded at startup: `reusableauth.api`, whose resource `reusableauth-api` becomes the access token audience, plus each scope under `OpenIddict:ApiScopes` with its API's audience (rows for scopes removed from configuration are deleted). Standard OIDC scopes need no row. |
 | `OpenIddictTokens` | Issued codes, access and refresh tokens | One row per token (status `valid`, `redeemed`, `revoked`, ...) so revocation and reuse detection work. Access, ID and refresh token rows hold metadata only; authorization code rows also hold the (encrypted, 5-minute) code itself. |
 | `Permissions` | Platform and application permissions | `ClientId` NULL: a platform permission guarding the management API (seeded, read-only). Otherwise the client application the permission belongs to; the client id is not a foreign key because OpenIddict owns that table (deleting a client through the API deletes its permissions in the same transaction). |
 | `RolePermissions` | Permissions granted to roles | Composite PK `(RoleId, PermissionId)`. |
@@ -277,6 +277,10 @@ same way, and granted to the Admin role. SuperAdmin has no rows: it holds every 
 permission implicitly. Adding a platform permission means a constant in `PlatformPermissions`, an entry in the seed
 and a migration.
 
+OpenIddict rows come from configuration at every startup rather than from migrations: the `reusableauth.api` scope, the
+API scopes under `OpenIddict:ApiScopes` (each with its audience as the scope's resource; scopes no longer configured
+are deleted) and the clients under `OpenIddict:Clients`. Phase 8 added API scopes without a schema change.
+
 No users are seeded. To create the first administrator, register and verify an account, then set
 `Bootstrap:SuperAdminEmail` to its email and restart: while no SuperAdmin exists, that account gets the role. Remove
 the setting afterwards.
@@ -295,4 +299,5 @@ dotnet ef database update --project src/ReusableAuth.Infrastructure --startup-pr
 
 In Development, `Database:ApplyMigrationsOnStartup` is `true`, so running the API applies pending migrations. It is
 `false` by default elsewhere: production should apply migrations as a deployment step, for example with a migration
-bundle (`dotnet ef migrations bundle`), not from every running instance.
+bundle (`dotnet ef migrations bundle`, see [README.md](../README.md#production-deployment)), not from every running
+instance.

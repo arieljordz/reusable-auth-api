@@ -1,0 +1,7 @@
+<!-- Stops the repository's build settings from applying to the samples: each sample stands alone, like your own app. -->
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+</Project>

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.WebUtilities;
 using ReusableAuth.API.Configuration;
 using ReusableAuth.API.Extensions;
@@ -23,7 +24,10 @@ var app = builder.Build();
 
 await app.Services.InitializeDatabaseAsync();
 
-// First, so the headers are on every response, error pages included.
+// Before anything that reads the client IP or scheme (rate limits, audit log, HTTPS checks, OpenIddict).
+app.UseReverseProxySupport();
+
+// Next, so the headers are on every response, error pages included.
 app.UseMiddleware<SecurityHeadersMiddleware>();
 
 app.UseExceptionHandler();
@@ -49,7 +53,10 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerDocumentation();
 }
 
-app.UseHttpsRedirection();
+// Health probes come from orchestrators over plain HTTP inside the network; everything else is redirected to HTTPS.
+app.UseWhen(
+    context => !context.Request.Path.StartsWithSegments("/health"),
+    branch => branch.UseHttpsRedirection());
 
 // Browser apps on other origins may call the token, userinfo, revocation and discovery endpoints; nothing else.
 app.UseWhen(
@@ -63,6 +70,12 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers().RequireAuthorization();
+// Liveness (the process answers) for restarts, readiness (the database answers) for load balancers; /health runs every check.
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains(DatabaseHealthCheck.ReadinessTag),
+}).AllowAnonymous();
 app.MapHealthChecks("/health").AllowAnonymous();
 
 await app.RunAsync();

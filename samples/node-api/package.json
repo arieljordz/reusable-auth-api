@@ -1,0 +1,18 @@
+{
+  "name": "reusableauth-sample-node-api",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Express API that accepts access tokens issued by ReusableAuth.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "start": "node --use-system-ca server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "jose": "^6.3.1"
+  }
+}

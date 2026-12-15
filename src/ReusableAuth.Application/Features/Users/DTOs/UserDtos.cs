@@ -13,9 +13,10 @@ public sealed record UserSummaryDto(
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset? LastLoginAtUtc);
 
-/// <param name="Roles">Role names.</param>
-/// <param name="DirectPermissions">Permissions granted to the user directly, not through roles.</param>
-/// <param name="PlatformPermissions">Every platform permission the user holds now, through roles or directly.</param>
+/// <summary>
+/// A user with their access: <c>Roles</c> are role names, <c>DirectPermissions</c> are granted to the user directly (not
+/// through roles), and <c>PlatformPermissions</c> are every platform permission the user holds now, through roles or directly.
+/// </summary>
 public sealed record UserDetailsDto(
     Guid Id,
     string Email,

@@ -9,10 +9,12 @@ through OAuth 2.0 / OpenID Connect instead of rebuilding login, registration, pa
 > session management), 4 (OpenID Connect with OpenIddict: Authorization Code + PKCE, refresh token rotation with
 > reuse detection, client credentials, revocation, introspection, hosted login/consent/logout pages) and
 > 5 (roles, permissions, permission-based authorization and the first-administrator bootstrap), 6 (client
-> application management API with generated secrets, enable/disable and revocation) and 7 (audit logging, signing key
-> rotation, data protection keys in the database, global rate limiting, security headers, maintenance job) are
-> complete. Docker and deployment come in Phase 8. See [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) for the
-> endpoints and [CLAUDE.md](CLAUDE.md) section 20 for the phase plan.
+> application management API with generated secrets, enable/disable and revocation), 7 (audit logging, signing key
+> rotation, data protection keys in the database, global rate limiting, security headers, maintenance job) and
+> 8 (Docker, reverse proxy support, health probes, API scopes for your own APIs, and React, Angular, ASP.NET Core and
+> Node.js samples) are complete. See [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) for the endpoints,
+> [docs/INTEGRATION_GUIDE.md](docs/INTEGRATION_GUIDE.md) to connect an application, and [CLAUDE.md](CLAUDE.md)
+> section 20 for the phase plan.
 
 ## Technology stack
 
@@ -32,7 +34,8 @@ through OAuth 2.0 / OpenID Connect instead of rebuilding login, registration, pa
 
 - .NET SDK 10.0.100 or later (`global.json` allows newer SDKs; projects target `net10.0`, so the .NET 10 runtime is required)
 - SQL Server, or SQL Server Express LocalDB for local development
-- Docker *(optional, from Phase 8)*
+- Docker with Compose v2 *(optional)*, to run everything in containers
+- Node.js 22.15 or later *(optional)*, for the React, Angular and Node.js samples
 
 ## Solution layout
 
@@ -46,6 +49,8 @@ tests/
   ReusableAuth.UnitTests/
   ReusableAuth.IntegrationTests/
 docs/                           Architecture, database, API, security and integration docs.
+docker/                         Dockerfile, compose settings and the certificate script.
+samples/                        Client apps and APIs that use ReusableAuth (see samples/README.md).
 ```
 
 Package versions are managed centrally in `Directory.Packages.props`; shared build settings are in `Directory.Build.props`.
@@ -78,15 +83,18 @@ Outside Development these have no usable defaults and the API refuses to start u
 | `DataProtection:Certificate` | RSA certificate that encrypts the data protection keys stored in the database (PFX `Path` + `Password` from secrets, or `Thumbprint`). See [docs/SECURITY.md](docs/SECURITY.md#data-protection-keys). |
 | `OpenIddict:Server:Issuer` | Recommended: the public HTTPS URL of the identity provider. |
 | `OpenIddict:Clients:<client-id>` | Client applications to register at startup (type, consent, grant types, exact redirect URIs, scopes). Confidential secrets: `OpenIddict__Clients__<client-id>__ClientSecret`. |
+| `OpenIddict:ApiScopes:<scope>` | Scopes for your own APIs (`DisplayName`, `Audience`): tokens requested with the scope carry the API's audience. See [docs/INTEGRATION_GUIDE.md](docs/INTEGRATION_GUIDE.md#register-your-api). |
+| `ReverseProxy` | Behind a TLS-terminating proxy or load balancer: `Enabled`, plus the proxies' `KnownProxies` (IPs) or `KnownNetworks` (CIDR). See [Production deployment](#production-deployment). |
 | `Cors:AllowedOrigins` | Extra browser origins allowed to call the token, userinfo and revocation endpoints. The origins of registered public clients' redirect URIs are allowed automatically. |
 | `Bootstrap:SuperAdminEmail` | Optional, one-off: see [Creating the first administrator](#creating-the-first-administrator). |
 
 In Development, emails are written as `.eml` files to `src/ReusableAuth.API/App_Data/emails` instead of being sent;
 open them to follow verification and reset links. Token signing keys are generated once into
 `src/ReusableAuth.API/App_Data/keys` (gitignored; delete the folder to get new keys), data protection keys are stored
-unencrypted in the database (a startup warning says so), and two clients are registered:
-`swagger-ui` (used by Swagger's **Authorize** button) and `sample-spa` (a public client with consent, redirect
-`http://localhost:5173/callback`, for trying a local single-page app).
+unencrypted in the database (a startup warning says so), the `sample-api` API scope is configured, and three clients
+are registered: `swagger-ui` (used by Swagger's **Authorize** button), and `sample-spa` and `sample-angular` (public
+clients with consent, redirecting to `http://localhost:5173/callback` and `http://localhost:4200/callback`) for the
+[samples](samples/README.md).
 
 ### Creating the first administrator
 
@@ -113,9 +121,9 @@ the last one only takes effect in Development).
 
 ## Migrations
 
-Migrations live in `src/ReusableAuth.Infrastructure/Persistence/Migrations`. In Development the API applies pending
-migrations at startup (`Database:ApplyMigrationsOnStartup`); elsewhere, apply them as a deployment step.
-`dotnet-ef` is pinned as a local tool:
+Migrations live in `src/ReusableAuth.Infrastructure/Persistence/Migrations`. In Development (and in the Docker Compose
+setup) the API applies pending migrations at startup (`Database:ApplyMigrationsOnStartup`); in production, apply them
+as a deployment step (see [Production deployment](#production-deployment)). `dotnet-ef` is pinned as a local tool:
 
 ```powershell
 dotnet tool restore
@@ -151,7 +159,9 @@ Tests use Microsoft.Testing.Platform (opted in through `global.json`). Integrati
 | URL | Notes |
 |---|---|
 | `https://localhost:7139/swagger` | Swagger UI. **Development only**; it is not mapped in other environments. |
-| `https://localhost:7139/health` | Health check. |
+| `/health/live` | Liveness: the process answers. Anonymous, not rate limited, served over plain HTTP too (no HTTPS redirect). |
+| `/health/ready` | Readiness: the database answers (`503 Unhealthy` otherwise). Same rules. |
+| `/health` | Every check. |
 | `/api/v1/...` | Management APIs. |
 | `https://localhost:7139/.well-known/openid-configuration` | OpenID Connect discovery; protocol endpoints are under `/connect`. |
 | `/account/login` | Hosted login page used by `/connect/authorize`. |
@@ -160,6 +170,81 @@ Optional settings with safe defaults: `RateLimiting` (per-endpoint and global pe
 clean-up: audit retention 365 days, ended sessions 30 days, expired tokens) and `DataProtection:KeyLifetime` (90 days).
 Audit events can be read at `GET /api/v1/audit-logs` with the `AuditLogs.View` permission.
 
-## Docker and production deployment
+## Docker
 
-Dockerfile, `docker-compose.yml` and production deployment instructions arrive in Phase 8.
+`docker-compose.yml` runs a production-like ReusableAuth on your machine: the API (HTTPS on `https://localhost:8443`),
+SQL Server 2022 with a persistent volume, and [Mailpit](https://mailpit.axllent.org/), which catches outgoing email in
+a web inbox at `http://localhost:8025`. The API runs in the `Docker` environment: production rules (real certificates,
+encrypted data protection keys, no Swagger) with the non-secret settings in `docker/appsettings.Docker.json`, which
+also registers the sample clients and the `sample-api` scope.
+
+1. Copy `.env.example` to `.env` (git-ignored) and set `MSSQL_SA_PASSWORD` and `CERT_PASSWORD`.
+2. Create the certificates in `docker/certs` (git-ignored). The script exports the ASP.NET Core development certificate
+   for HTTPS (run `dotnet dev-certs https --trust` once so browsers trust it) and creates the signing, encryption and
+   data protection certificates:
+
+   ```powershell
+   ./docker/generate-certificates.ps1 -Password "<CERT_PASSWORD from .env>"
+   ```
+
+3. Build and start:
+
+   ```powershell
+   docker compose up --build
+   ```
+
+Then open `https://localhost:8443/.well-known/openid-configuration`, register through `POST /api/v1/auth/register`, and
+find the verification email in Mailpit. `docker compose down` stops everything and keeps the database;
+`docker compose down --volumes` deletes it too. SQL Server is reachable from this machine only, at `localhost,14330`.
+
+To build the image alone:
+
+```powershell
+docker build -f docker/Dockerfile -t reusableauth-api .
+```
+
+The image is a multi-stage build on the official .NET 10 images. It runs as the images' non-root `app` user, listens
+on plain HTTP port 8080 inside the container, contains no secrets (`.dockerignore` keeps `.env`, certificates and
+`App_Data` out of the build context), and has a `HEALTHCHECK` on `/health/live`. The compose file connects as `sa`
+for convenience: do not do that in production.
+
+## Production deployment
+
+ReusableAuth is a stateless web application plus a SQL Server database: every node reads the same tokens, sessions,
+audit log and data protection keys from the database, so you can run several instances behind a load balancer.
+
+1. **Database.** Use a managed SQL Server (Azure SQL, Amazon RDS, or your own server with backups and point-in-time
+   restore). Create a login for the API with only `db_datareader` and `db_datawriter` on its database; run
+   migrations with a separate, more privileged login. Plan backups and test a restore before going live.
+2. **Migrations.** Keep `Database:ApplyMigrationsOnStartup` off and apply migrations as a release step, either with a
+   self-contained bundle:
+
+   ```powershell
+   dotnet ef migrations bundle --project src/ReusableAuth.Infrastructure --startup-project src/ReusableAuth.API --output efbundle.exe
+   ```
+
+   ```powershell
+   ./efbundle.exe --connection "<migration login connection string>"
+   ```
+
+   or with a reviewed SQL script (`dotnet ef migrations script --idempotent`).
+3. **Certificates and secrets.** Issue the signing, encryption and data protection certificates from your PKI or
+   secret store (Azure Key Vault, AWS Secrets Manager, ...) and provide them as PFX files with passwords from secrets,
+   or by thumbprint from the certificate store. Supply the connection string, PFX passwords, SMTP password and client
+   secrets as environment variables or from the secret store, never in appsettings or the image.
+   [docs/SECURITY.md](docs/SECURITY.md#oauth-20--openid-connect) describes rotation.
+4. **Configuration.** Set the settings in [Other required settings](#other-required-settings), in particular
+   `OpenIddict:Server:Issuer` (the public HTTPS URL), `Account:*Url` (your front-end pages), SMTP, and the clients and
+   API scopes of your applications. Set `ASPNETCORE_ENVIRONMENT=Production` (the image's default).
+5. **TLS and the reverse proxy.** Terminate TLS at a reverse proxy or load balancer (or give Kestrel a certificate with
+   `ASPNETCORE_HTTPS_PORTS` and `ASPNETCORE_Kestrel__Certificates__Default__*`). Behind a proxy, set
+   `ReverseProxy:Enabled=true` and list the proxy addresses in `ReverseProxy:KnownProxies` or
+   `ReverseProxy:KnownNetworks`, so client IPs (rate limits, audit log) and the HTTPS scheme (required by OpenIddict)
+   come from `X-Forwarded-For` and `X-Forwarded-Proto`. Only listed proxies are trusted; the proxy must overwrite, not
+   append to, any `X-Forwarded-*` headers sent by clients. Never expose port 8080 to the internet.
+6. **Health probes.** Use `/health/live` for restarts (liveness) and `/health/ready` for routing traffic (readiness).
+7. **Logging and monitoring.** Ship the console logs (Serilog) to your log platform and alert on Warning events
+   (failed logins, lockouts, token reuse, access denied); see [docs/SECURITY.md](docs/SECURITY.md#audit-logging-and-monitoring).
+8. **Before the first production release:** a security review, integration testing with your real clients, signing
+   key configuration, backup and restore rehearsal, and a deployment verification run (discovery document, a sign-in,
+   a token refresh, health probes).

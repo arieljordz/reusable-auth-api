@@ -22,6 +22,10 @@ public static class TestClients
     public const string Service = "test-service";
     public const string ServiceSecret = "integration-test-secret-0123456789abcdef";
 
+    /// <summary>A configured scope for another API (a resource server), and the audience of its tokens.</summary>
+    public const string OrdersApiScope = "orders.api";
+    public const string OrdersApiAudience = "orders-api";
+
     public const string SpaScopes = "openid profile email roles offline_access reusableauth.api";
 
     /// <summary>What <see cref="Spa"/> may request: <see cref="SpaScopes"/> plus its application permissions.</summary>
@@ -49,12 +53,14 @@ public static class TestClients
         }
 
         foreach (var setting in Client(Service, "Test Service", "Confidential", "Implicit",
-                     ["ClientCredentials"], [], [], ["reusableauth.api"]))
+                     ["ClientCredentials"], [], [], ["reusableauth.api", OrdersApiScope]))
         {
             yield return setting;
         }
 
         yield return new($"OpenIddict:Clients:{Service}:ClientSecret", ServiceSecret);
+        yield return new($"OpenIddict:ApiScopes:{OrdersApiScope}:DisplayName", "Manage your orders");
+        yield return new($"OpenIddict:ApiScopes:{OrdersApiScope}:Audience", OrdersApiAudience);
     }
 
     private static IEnumerable<KeyValuePair<string, string?>> Client(

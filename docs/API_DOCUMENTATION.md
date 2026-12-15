@@ -85,7 +85,9 @@ with a `Retry-After` header), 500 (generic message only). See
 | POST | `/api/v1/clients/{clientId}/secret` | `Clients.Update` | | 200 |
 | DELETE | `/api/v1/clients/{clientId}` | `Clients.Delete` | | 200 |
 | GET | `/api/v1/audit-logs` | `AuditLogs.View` | | 200 (paged) |
-| GET | `/health` | anonymous | | 200 `Healthy` (plain text) |
+| GET | `/health/live` | anonymous | | 200 `Healthy` (plain text): the process answers |
+| GET | `/health/ready` | anonymous | | 200 `Healthy`, or 503 `Unhealthy` when the database is unreachable |
+| GET | `/health` | anonymous | | Every check: 200 `Healthy` or 503 `Unhealthy` |
 
 "session" means a session cookie or a bearer access token (see [Authentication](#authentication)). With a bearer
 token, `logout` ends the sign-in session the token belongs to, and with it every token of that session. A permission
@@ -93,7 +95,7 @@ name (`Users.View`, ...) means a session whose user holds that platform permissi
 signed in) or 403. See [Roles and permissions](#roles-and-permissions).
 
 Rate limits are per client IP, fixed windows: **authentication** 10 requests/minute, **account-email** 5 requests per
-15 minutes, **token** 60 requests/minute, plus a **global** 300 requests/minute for every endpoint except `/health`
+15 minutes, **token** 60 requests/minute, plus a **global** 300 requests/minute for every endpoint except the `/health` probes
 (configurable under `RateLimiting`). Verification and reset emails are additionally limited to one per
 account every 2 minutes (`Account:EmailCooldown`); extra requests still get 202 but send nothing.
 
@@ -433,8 +435,10 @@ Standard protocol endpoints, served by OpenIddict. Clients should read them from
 
 Supported: `response_type=code` only, PKCE `S256` (required), grant types `authorization_code`, `refresh_token`,
 `client_credentials`. Scopes: `openid`, `profile`, `email`, `roles`, `offline_access` (refresh tokens),
-`reusableauth.api` (access to the management API) and `permissions` (the user's permissions for the requesting
-application).
+`reusableauth.api` (access to the management API), `permissions` (the user's permissions for the requesting
+application), and the scopes of your own APIs configured under `OpenIddict:ApiScopes` (for example `sample-api` in
+Development). A token issued with an API scope carries that API's audience in `aud`; see
+[INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md#register-your-api).
 
 ### Authorization request
 
